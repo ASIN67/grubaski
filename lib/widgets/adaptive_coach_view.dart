@@ -1,14 +1,289 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/models.dart';
 import '../providers/diary_provider.dart';
 import '../providers/user_profile_provider.dart';
 import '../providers/weight_provider.dart';
+import '../repositories/diary_repository.dart';
 import '../utils/app_colors.dart';
 import '../utils/date_formatter.dart';
+import '../utils/nutrition_calculator.dart';
+
+/// Immutable result computed by [AdaptiveCoachView.calculateRecommendation].
+class AdaptiveCoachRecommendation {
+  final double avgDailyIntake;
+  final int daysWithData;
+  final int windowDays;
+  final bool hasEnoughCalorieData;
+  final bool hasEnoughWeightData;
+  final double calculatedTdee;
+  final double weeklyPace;
+  final int recommendedKcal;
+  final int calorieDelta;
+  final String adviceExplanation;
+
+  const AdaptiveCoachRecommendation({
+    required this.avgDailyIntake,
+    required this.daysWithData,
+    required this.windowDays,
+    required this.hasEnoughCalorieData,
+    required this.hasEnoughWeightData,
+    required this.calculatedTdee,
+    required this.weeklyPace,
+    required this.recommendedKcal,
+    required this.calorieDelta,
+    required this.adviceExplanation,
+  });
+}
 
 class AdaptiveCoachView extends ConsumerStatefulWidget {
   const AdaptiveCoachView({super.key});
+
+  /// Tolerance around target weekly weight change (kg/week) within which
+  /// the current calorie target is considered on-plan.
+  static const double _paceToleranceKg = 0.15;
+
+  /// Maximum single-week calorie target adjustment relative to current goal.
+  static const int _maxWeeklyStepKcal = 250;
+
+  /// Minimum number of complete past diary days required before computing
+  /// empirical intake & TDEE.
+  static const int _minCompleteDays = 3;
+
+  /// Computes adaptive TDEE, average completed-day intake, weight pace, and
+  /// weekly calorie target recommendation.
+  static AdaptiveCoachRecommendation calculateRecommendation({
+    required UserProfile profile,
+    required List<WeightEntry> weightEntries,
+    required DiaryRepository diaryRepo,
+    DateTime? nowOverride,
+  }) {
+    final now = nowOverride ?? DateTime.now();
+    final today = DateUtils.dateOnly(now);
+
+    final sortedWeights = List<WeightEntry>.from(weightEntries)
+      ..sort((a, b) => b.date.compareTo(a.date));
+
+    // Theoretical Mifflin-St Jeor TDEE serves as baseline & outlier safeguard.
+    final referenceWeightKg = sortedWeights.isNotEmpty
+        ? sortedWeights.first.weightKg
+        : profile.startWeightKg;
+    final theoreticalTdee = NutritionCalculator.calculate(
+      gender: profile.gender,
+      age: profile.age,
+      weightKg: referenceWeightKg,
+      heightCm: profile.heightCm,
+      activityLevel: profile.activityLevel,
+      goal: profile.goal,
+      targetWeightKg: profile.targetWeightKg,
+      weeklyPaceKg: profile.weeklyPaceKg,
+    ).tdee.toDouble();
+
+    // Gather weight entries from the past 14 days (newest first).
+    final recentWeights = sortedWeights.where((w) {
+      final diff = today.difference(DateUtils.dateOnly(w.date)).inDays;
+      return diff >= 0 && diff <= 14;
+    }).toList();
+
+    // Analyze weight change (require >= 5 calendar days span to limit water-weight noise).
+    double weightDelta = 0.0;
+    int daysBetweenWeights = 0;
+    bool hasEnoughWeightData = false;
+
+    if (recentWeights.length >= 2) {
+      final newest = recentWeights.first;
+      final oldest = recentWeights.last;
+      daysBetweenWeights = DateUtils.dateOnly(newest.date)
+          .difference(DateUtils.dateOnly(oldest.date))
+          .inDays;
+      if (daysBetweenWeights >= 5) {
+        hasEnoughWeightData = true;
+        weightDelta = newest.weightKg - oldest.weightKg;
+      }
+    }
+
+    // Only average completed past days (i = 1..windowDays, never partial "today"),
+    // and skip clearly incomplete log days so half-logged days cannot tank TDEE.
+    final int windowDays =
+        hasEnoughWeightData ? daysBetweenWeights.clamp(7, 14) : 14;
+    final double minCompleteDayKcal =
+        math.max(800.0, profile.dailyCaloriesGoal * 0.5);
+
+    double totalCalories = 0;
+    int daysWithData = 0;
+    for (int i = 1; i <= windowDays; i++) {
+      final d = today.subtract(Duration(days: i));
+      final k = DateFormatter.toDateKey(d);
+      final entries = diaryRepo.getEntriesForDateKey(k);
+      if (entries.isEmpty) continue;
+      final sum = entries.fold<double>(0, (prev, e) => prev + e.calories);
+      if (sum >= minCompleteDayKcal) {
+        totalCalories += sum;
+        daysWithData++;
+      }
+    }
+
+    final bool hasEnoughCalorieData = daysWithData >= _minCompleteDays;
+    final double avgDailyIntake = daysWithData > 0
+        ? (totalCalories / daysWithData)
+        : profile.dailyCaloriesGoal.toDouble();
+
+    // Empirical TDEE calculation anchored to theoretical TDEE.
+    double calculatedTdee = theoreticalTdee.clamp(1200.0, 4800.0);
+    if (hasEnoughWeightData && hasEnoughCalorieData) {
+      final double dailyCaloricBalance =
+          (weightDelta * 7700.0) / daysBetweenWeights;
+      final double rawObservedTdee = avgDailyIntake - dailyCaloricBalance;
+      final double minPlausibleTdee =
+          math.max(1200.0, theoreticalTdee * 0.75);
+      final double maxPlausibleTdee =
+          math.min(4800.0, theoreticalTdee * 1.35);
+      final double clampedObservedTdee =
+          rawObservedTdee.clamp(minPlausibleTdee, maxPlausibleTdee);
+
+      // Blend with theoretical TDEE on shorter spans (< 10 days) to damp
+      // glycogen/sodium scale noise; full observed weight once span >= 10 days.
+      final double confidence = (daysBetweenWeights / 10.0).clamp(0.5, 1.0);
+      calculatedTdee =
+          theoreticalTdee * (1.0 - confidence) + clampedObservedTdee * confidence;
+    }
+
+    final double weeklyPace =
+        hasEnoughWeightData ? (weightDelta / daysBetweenWeights) * 7.0 : 0.0;
+
+    final int currentGoal = profile.dailyCaloriesGoal;
+    int recommendedKcal = currentGoal;
+    String adviceExplanation;
+
+    if (!hasEnoughWeightData) {
+      adviceExplanation =
+          'Potrzeba min. 5 dni odstępu między pomiarami wagi (z ost. 14 dni), aby wiarygodnie wyliczyć tempo i skorygować kalorie.';
+    } else if (!hasEnoughCalorieData) {
+      adviceExplanation =
+          'Potrzeba min. $_minCompleteDays pełnych, zakończonych dni wpisów w dzienniku (min. ${minCompleteDayKcal.round()} kcal/dzień, bez dnia dzisiejszego), aby wiarygodnie wyliczyć cel.';
+    } else {
+      recommendedKcal = _computeGoalTarget(
+        profile: profile,
+        currentGoal: currentGoal,
+        calculatedTdee: calculatedTdee,
+        weeklyPace: weeklyPace,
+      );
+      adviceExplanation = _buildAdviceText(
+        profile: profile,
+        currentGoal: currentGoal,
+        recommendedKcal: recommendedKcal,
+        weeklyPace: weeklyPace,
+      );
+    }
+
+    final int calorieDelta = recommendedKcal - currentGoal;
+
+    return AdaptiveCoachRecommendation(
+      avgDailyIntake: avgDailyIntake,
+      daysWithData: daysWithData,
+      windowDays: windowDays,
+      hasEnoughCalorieData: hasEnoughCalorieData,
+      hasEnoughWeightData: hasEnoughWeightData,
+      calculatedTdee: calculatedTdee,
+      weeklyPace: weeklyPace,
+      recommendedKcal: recommendedKcal,
+      calorieDelta: calorieDelta,
+      adviceExplanation: adviceExplanation,
+    );
+  }
+
+  static int _computeGoalTarget({
+    required UserProfile profile,
+    required int currentGoal,
+    required double calculatedTdee,
+    required double weeklyPace,
+  }) {
+    int target;
+    switch (profile.goal) {
+      case WeightGoal.surplus:
+        final targetPace = profile.weeklyPaceKg.clamp(0.1, 0.8);
+        final targetSurplus = (targetPace * 1100.0).clamp(150.0, 880.0);
+        final paceDiff = weeklyPace - targetPace;
+        if (paceDiff.abs() <= _paceToleranceKg && weeklyPace >= 0.05) {
+          return currentGoal.clamp(1200, 5000);
+        }
+        final rawTarget = (calculatedTdee + targetSurplus).round();
+        // Keep adjustment monotonic with pace deviation and bounded per week.
+        if (paceDiff > _paceToleranceKg) {
+          target = math.min(currentGoal, rawTarget);
+        } else {
+          target = math.max(currentGoal, rawTarget);
+        }
+      case WeightGoal.reduction:
+        final targetPace = profile.weeklyPaceKg.clamp(0.1, 1.0);
+        final targetDeficit = (targetPace * 1100.0).clamp(200.0, 1000.0);
+        final expectedPace = -targetPace;
+        final paceDiff = weeklyPace - expectedPace;
+        if (paceDiff.abs() <= _paceToleranceKg) {
+          return currentGoal.clamp(1200, 5000);
+        }
+        final rawTarget = (calculatedTdee - targetDeficit).round();
+        if (paceDiff < -_paceToleranceKg) {
+          target = math.max(currentGoal, rawTarget);
+        } else {
+          target = math.min(currentGoal, rawTarget);
+        }
+      case WeightGoal.maintenance:
+        if (weeklyPace.abs() <= _paceToleranceKg) {
+          return currentGoal.clamp(1200, 5000);
+        }
+        final rawTarget = calculatedTdee.round();
+        if (weeklyPace > _paceToleranceKg) {
+          target = math.min(currentGoal, rawTarget);
+        } else {
+          target = math.max(currentGoal, rawTarget);
+        }
+    }
+
+    return target
+        .clamp(currentGoal - _maxWeeklyStepKcal, currentGoal + _maxWeeklyStepKcal)
+        .clamp(1200, 5000);
+  }
+
+  static String _buildAdviceText({
+    required UserProfile profile,
+    required int currentGoal,
+    required int recommendedKcal,
+    required double weeklyPace,
+  }) {
+    final paceFormatted =
+        '${weeklyPace > 0 ? '+' : ''}${weeklyPace.toStringAsFixed(2)}';
+    switch (profile.goal) {
+      case WeightGoal.surplus:
+        final targetPace = profile.weeklyPaceKg.clamp(0.1, 0.8);
+        if (recommendedKcal == currentGoal) {
+          return 'Optymalne tempo budowy masy ($paceFormatted kg/tydz., plan: +${targetPace.toStringAsFixed(2)} kg/tydz.)! Obecny cel kaloryczny działa zgodnie z planem.';
+        }
+        if (recommendedKcal < currentGoal) {
+          return 'Waga rośnie szybciej niż planowane +${targetPace.toStringAsFixed(2)} kg/tydz. ($paceFormatted kg/tydz.). Lekko korygujemy nadwyżkę, by budować czystą masę mięśniową.';
+        }
+        return 'Waga rośnie wolniej niż planowane +${targetPace.toStringAsFixed(2)} kg/tydz. ($paceFormatted kg/tydz.). Zwiększamy kalorie, aby wspierać przyrost masy.';
+      case WeightGoal.reduction:
+        final expectedPace = -profile.weeklyPaceKg.clamp(0.1, 1.0);
+        if (recommendedKcal == currentGoal) {
+          return 'Świetne tempo redukcji ($paceFormatted kg/tydz., plan: ${expectedPace.toStringAsFixed(2)} kg/tydz.)! Twój metabolizm pracuje stabilnie.';
+        }
+        if (recommendedKcal > currentGoal) {
+          return 'Chudniesz szybciej niż planowane ${expectedPace.toStringAsFixed(2)} kg/tydz. ($paceFormatted kg/tydz.). Zwiększamy kalorie, aby chronić mięśnie i energię.';
+        }
+        return 'Tempo redukcji ($paceFormatted kg/tydz.) jest wolniejsze od planu (${expectedPace.toStringAsFixed(2)} kg/tydz.). Sugerujemy lekkie obniżenie kalorii.';
+      case WeightGoal.maintenance:
+        if (recommendedKcal == currentGoal) {
+          return 'Utrzymanie wagi ($paceFormatted kg/tydz.): Twój obecny cel idealnie równoważy wydatek energetyczny.';
+        }
+        if (recommendedKcal < currentGoal) {
+          return 'Waga lekko rośnie ($paceFormatted kg/tydz.). Obniżamy cel w stronę wyliczonego TDEE, aby ją ustabilizować.';
+        }
+        return 'Waga lekko spada ($paceFormatted kg/tydz.). Zwiększamy cel w stronę wyliczonego TDEE, aby ją ustabilizować.';
+    }
+  }
 
   @override
   ConsumerState<AdaptiveCoachView> createState() => _AdaptiveCoachViewState();
@@ -30,110 +305,21 @@ class _AdaptiveCoachViewState extends ConsumerState<AdaptiveCoachView> {
       return const Center(child: Text('Skonfiguruj najpierw swój profil.'));
     }
 
-    // Gather weight entries from the past 14 days
-    final now = DateTime.now();
-    final today = DateUtils.dateOnly(now);
-    final recentWeights = weightEntries
-        .where((w) => today.difference(DateUtils.dateOnly(w.date)).inDays <= 14)
-        .toList()
-      ..sort((a, b) => b.date.compareTo(a.date));
+    final recommendation = AdaptiveCoachView.calculateRecommendation(
+      profile: profile,
+      weightEntries: weightEntries,
+      diaryRepo: diaryRepo,
+    );
 
-    // Compute average intake over the past 7-14 days
-    double totalCalories = 0;
-    int daysWithData = 0;
-    for (int i = 0; i < 14; i++) {
-      final d = now.subtract(Duration(days: i));
-      final k = DateFormatter.toDateKey(d);
-      final entries = diaryRepo.getEntriesForDateKey(k);
-      if (entries.isNotEmpty) {
-        final sum = entries.fold<double>(0, (prev, e) => prev + e.calories);
-        totalCalories += sum;
-        daysWithData++;
-      }
-    }
-
-    final double avgDailyIntake = daysWithData > 0
-        ? (totalCalories / daysWithData)
-        : profile.dailyCaloriesGoal.toDouble();
-
-    // Analyze weight changes (require at least 5 calendar days span to avoid water-weight distortion)
-    double weightDelta = 0.0;
-    int daysBetweenWeights = 0;
-    bool hasEnoughWeightData = false;
-
-    if (recentWeights.length >= 2) {
-      // recentWeights is sorted newest first
-      final newest = recentWeights.first;
-      final oldest = recentWeights.last;
-      daysBetweenWeights = DateUtils.dateOnly(newest.date)
-          .difference(DateUtils.dateOnly(oldest.date))
-          .inDays;
-      if (daysBetweenWeights >= 5) {
-        hasEnoughWeightData = true;
-        weightDelta = newest.weightKg - oldest.weightKg;
-      }
-    }
-
-    // Expenditure (TDEE) calculation
-    // Delta kg * 7700 kcal / days = caloric balance
-    final double dailyCaloricSurplusOrDeficit = hasEnoughWeightData
-        ? (weightDelta * 7700.0) / daysBetweenWeights
-        : 0.0;
-
-    // True TDEE = Intake - Balance
-    double calculatedTdee = avgDailyIntake - dailyCaloricSurplusOrDeficit;
-    if (calculatedTdee < 1200) calculatedTdee = 1800;
-    if (calculatedTdee > 4500) calculatedTdee = 3200;
-
-    // Weekly weight pace (kg/week)
-    final double weeklyPace =
-        hasEnoughWeightData ? (weightDelta / daysBetweenWeights) * 7.0 : 0.0;
-
-    // Recommendation logic based on user goal
-    int recommendedKcal = profile.dailyCaloriesGoal;
-    String adviceExplanation = '';
-
-    if (!hasEnoughWeightData) {
-      adviceExplanation =
-          'Potrzeba min. 5 dni pomiarów wagi, aby wiarygodnie wyliczyć tempo i skorygować kalorie.';
-    } else {
-      switch (profile.goal) {
-        case WeightGoal.reduction:
-          // Target loss pace: 0.5 kg/week => ~550 kcal deficit
-          final targetDeficit = (profile.weeklyPaceKg * 1100.0).clamp(300.0, 900.0);
-          recommendedKcal = (calculatedTdee - targetDeficit).round();
-          if (weeklyPace < -0.9) {
-            adviceExplanation =
-                'Chudniesz bardzo szybko (${weeklyPace.toStringAsFixed(2)} kg/tydz.). Zwiększamy kalorie, aby chronić Twoją masę mięśniową i energię.';
-          } else if (weeklyPace > -0.2) {
-            adviceExplanation =
-                'Tempo redukcji (${weeklyPace.toStringAsFixed(2)} kg/tydz.) zwolniło. Sugerujemy lekkie obniżenie kalorii, aby powrócić do planowanego spadku wagi.';
-          } else {
-            adviceExplanation =
-                'Świetne tempo redukcji (${weeklyPace.toStringAsFixed(2)} kg/tydz.)! Twój metabolizm pracuje stabilnie.';
-          }
-        case WeightGoal.surplus:
-          // Target surplus: ~250-350 kcal
-          recommendedKcal = (calculatedTdee + 300).round();
-          if (weeklyPace > 0.5) {
-            adviceExplanation =
-                'Waga rośnie nieco za szybko (+${weeklyPace.toStringAsFixed(2)} kg/tydz.). Korygujemy nadwyżkę, by budować czystą masę mięśniową zamiast tkanki tłuszczowej.';
-          } else if (weeklyPace < 0.1) {
-            adviceExplanation =
-                'Waga stoi w miejscu. Zwiększamy kalorie, aby stymulować przyrost masy i progres siłowy.';
-          } else {
-            adviceExplanation =
-                'Optymalne tempo budowy masy (+${weeklyPace.toStringAsFixed(2)} kg/tydz.)!';
-          }
-        case WeightGoal.maintenance:
-          recommendedKcal = calculatedTdee.round();
-          adviceExplanation =
-              'Utrzymanie wagi: Twój wyliczony wydatek energetyczny idealnie równoważy wagę.';
-      }
-
-      recommendedKcal = recommendedKcal.clamp(1200, 4500);
-    }
-    final int calorieDelta = recommendedKcal - profile.dailyCaloriesGoal;
+    final avgDailyIntake = recommendation.avgDailyIntake;
+    final daysWithData = recommendation.daysWithData;
+    final hasEnoughCalorieData = recommendation.hasEnoughCalorieData;
+    final hasEnoughWeightData = recommendation.hasEnoughWeightData;
+    final calculatedTdee = recommendation.calculatedTdee;
+    final weeklyPace = recommendation.weeklyPace;
+    final recommendedKcal = recommendation.recommendedKcal;
+    final calorieDelta = recommendation.calorieDelta;
+    final adviceExplanation = recommendation.adviceExplanation;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
@@ -256,8 +442,12 @@ class _AdaptiveCoachViewState extends ConsumerState<AdaptiveCoachView> {
             Expanded(
               child: _buildMetricTile(
                 title: 'Średnie spożycie',
-                value: '${avgDailyIntake.round()} kcal',
-                subtitle: 'z ostatnich 14 dni',
+                value: hasEnoughCalorieData || daysWithData > 0
+                    ? '${avgDailyIntake.round()} kcal'
+                    : 'Brak danych',
+                subtitle: hasEnoughCalorieData
+                    ? 'z $daysWithData pełnych dni'
+                    : 'wymagane min. ${AdaptiveCoachView._minCompleteDays} pełne dni',
                 color: AppColors.primaryGreen,
                 theme: theme,
               ),
