@@ -1,10 +1,54 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grubasek/models/recipe_model.dart';
 import 'package:grubasek/services/recipe_service.dart';
+import 'package:grubasek/utils/recipe_amount_formatter.dart';
 
 void main() {
   setUpAll(() {
     TestWidgetsFlutterBinding.ensureInitialized();
+  });
+
+  group('Recipe quantities', () {
+    test('scales weight, volume, fractions and counts', () {
+      const examples = {
+        '300g': '150 g',
+        '125,5ml': '62,75 ml',
+        '50g (suchy)': '25 g (suchy)',
+        '100g (2% tłuszczu)': '50 g (2% tłuszczu)',
+        '10g (1 łyżeczka)': '5 g',
+        '1 sztuka (140g miąższu)': '70 g miąższu',
+        'pół sztuki (30g)': '15 g',
+        '3 sztuki': '1,5 sztuki',
+        '1/2 łyżeczki': '0,25 łyżeczki',
+        '2–3 szklanki': '0,5 × (2–3 szklanki)',
+      };
+      for (final example in examples.entries) {
+        expect(
+          formatRecipeAmount(
+            example.key,
+            recipeServings: 2,
+            selectedServings: 1,
+          ),
+          example.value,
+          reason: example.key,
+        );
+      }
+    });
+
+    test('preserves qualitative amounts and the original serving size', () {
+      expect(
+        formatRecipeAmount('do smaku', recipeServings: 2, selectedServings: 3),
+        'do smaku',
+      );
+      expect(
+        formatRecipeAmount('300g', recipeServings: 2, selectedServings: 2),
+        '300g',
+      );
+      expect(
+        formatRecipeAmount('300g', recipeServings: 0, selectedServings: 2),
+        '300g',
+      );
+    });
   });
 
   group('RecipeIngredientItem Model Tests', () {

@@ -4,6 +4,7 @@ import '../models/meal_type.dart';
 import '../models/recipe_model.dart';
 import '../providers/recipe_provider.dart';
 import '../utils/app_colors.dart';
+import '../utils/recipe_amount_formatter.dart';
 
 class RecipeDetailScreen extends ConsumerStatefulWidget {
   final CommunityRecipe recipe;
@@ -346,6 +347,11 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
                 ),
                 itemBuilder: (ctx, idx) {
                   final ing = r.ingredients[idx];
+                  final amount = formatRecipeAmount(
+                    ing.amount,
+                    recipeServings: r.servings,
+                    selectedServings: _servingsCount,
+                  );
                   final isChecked = _checkedIngredients.contains(idx);
                   return CheckboxListTile(
                     value: isChecked,
@@ -362,7 +368,7 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
                       ),
                     ),
                     subtitle: Text(
-                      'Ilość: ${ing.amount}',
+                      'Ilość: $amount',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                       ),

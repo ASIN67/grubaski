@@ -2,11 +2,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:grubasek/data/default_recipes.dart';
 import 'package:grubasek/models/models.dart';
 import 'package:grubasek/providers/diary_provider.dart';
 import 'package:grubasek/providers/user_profile_provider.dart';
 import 'package:grubasek/repositories/diary_repository.dart';
 import 'package:grubasek/repositories/user_repository.dart';
+import 'package:grubasek/screens/recipe_detail_screen.dart';
 import 'package:grubasek/screens/recipes_screen.dart';
 import 'package:grubasek/services/hive_service.dart';
 import 'package:grubasek/widgets/adaptive_coach_view.dart';
@@ -58,6 +60,37 @@ void main() {
       expect(find.widgetWithText(ChoiceChip, 'Obiad'), findsOneWidget);
       expect(find.byType(FloatingActionButton), findsOneWidget);
     });
+  });
+
+  testWidgets('scales ingredient amounts and calories together', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final recipe = defaultRecipes.singleWhere((r) => r.id == 'rec_exp_ob_01');
+    final beefRow = find.widgetWithText(
+      CheckboxListTile,
+      recipe.ingredients.first.name,
+    );
+    Finder beefAmount(String amount) => find.descendant(
+      of: beefRow,
+      matching: find.text('Ilość: $amount'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(child: MaterialApp(home: RecipeDetailScreen(recipe: recipe))),
+    );
+
+    expect(find.text('546 kcal'), findsOneWidget);
+    expect(beefAmount('150 g'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpAndSettle();
+    expect(find.text('1092 kcal'), findsOneWidget);
+    expect(beefAmount('300g'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpAndSettle();
+    expect(find.text('1638 kcal'), findsOneWidget);
+    expect(beefAmount('450 g'), findsOneWidget);
   });
 
   group('AdaptiveCoachView Widget Tests', () {

@@ -64,12 +64,15 @@ class RecipeService {
         if (!isFiltered) {
           // Keep any offline-created local recipes not yet in Supabase, and update full cache.
           final localOnly = _loadLocalOnlyRecipesFromCache(remoteRecipes);
-          allRecipes = [...localOnly, ...remoteRecipes];
-          await _cacheRecipesLocally(allRecipes);
+          final fetchedRecipes = [...localOnly, ...remoteRecipes];
+          await _cacheRecipesLocally(fetchedRecipes);
+          allRecipes = _includeDefaultRecipes(fetchedRecipes);
         } else {
           // Never overwrite the full offline cache with a filtered subset; merge with
           // local cache so offline entries and ingredient-only matches are preserved.
-          allRecipes = _mergeRecipes(remoteRecipes, _loadRecipesFromCache());
+          allRecipes = _includeDefaultRecipes(
+            _mergeRecipes(remoteRecipes, _loadRawCachedRecipes()),
+          );
         }
       } catch (e) {
         debugPrint(
@@ -242,9 +245,7 @@ class RecipeService {
     }
 
     // Prepend to local cache
-    final currentList = _loadRecipesFromCache();
-    currentList.insert(0, createdRecipe);
-    await _cacheRecipesLocally(currentList);
+    await _cacheRecipesLocally([createdRecipe, ..._loadRawCachedRecipes()]);
 
     return createdRecipe;
   }
@@ -277,16 +278,22 @@ class RecipeService {
     return const [];
   }
 
-  List<CommunityRecipe> _loadRecipesFromCache() {
-    final cached = _loadRawCachedRecipes();
-    if (cached.isNotEmpty) {
-      final existingTitles =
-          cached.map((r) => r.title.toLowerCase().trim()).toSet();
-      final missingDefaults = defaultRecipes
-          .where((dr) => !existingTitles.contains(dr.title.toLowerCase().trim()))
-          .toList();
-      return [...cached, ...missingDefaults];
-    }
-    return List.from(defaultRecipes);
+  List<CommunityRecipe> _loadRecipesFromCache() =>
+      _includeDefaultRecipes(_loadRawCachedRecipes());
+
+  static List<CommunityRecipe> _includeDefaultRecipes(
+    List<CommunityRecipe> recipes,
+  ) {
+    final ids = recipes.map((recipe) => recipe.id).toSet();
+    final titles =
+        recipes.map((recipe) => recipe.title.trim().toLowerCase()).toSet();
+    return [
+      ...recipes,
+      ...defaultRecipes.where(
+        (recipe) =>
+            !ids.contains(recipe.id) &&
+            !titles.contains(recipe.title.trim().toLowerCase()),
+      ),
+    ];
   }
 }
