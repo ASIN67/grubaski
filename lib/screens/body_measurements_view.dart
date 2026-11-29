@@ -68,13 +68,28 @@ class BodyMeasurementsView extends ConsumerWidget {
           final entry = entries[index - 1];
           return Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(localizations.formatFullDate(entry.date),
-                      style: textTheme.titleSmall),
-                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          localizations.formatFullDate(entry.date),
+                          style: textTheme.titleSmall,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                        tooltip: 'Usuń pomiar',
+                        onPressed: () => ref
+                            .read(bodyMeasurementsProvider.notifier)
+                            .delete(entry.date),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
                   Wrap(
                     spacing: 16,
                     runSpacing: 8,

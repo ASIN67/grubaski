@@ -35,7 +35,7 @@ class DiaryScreen extends ConsumerWidget {
     final remF = (fatGoal - diaryState.totalFat).clamp(0.0, 200.0);
     AiMacroFinisherSheet.show(
       context,
-      remainingCalories: remCal > 0 ? remCal : 300,
+      remainingCalories: remCal > 0 ? remCal : 0,
       remainingProtein: remP,
       remainingCarbs: remC,
       remainingFat: remF,
@@ -174,13 +174,20 @@ class DiaryScreen extends ConsumerWidget {
   }
 
   Future<void> _copyYesterdayToToday(BuildContext context, WidgetRef ref) async {
+    final targetDate = ref.read(diaryProvider).selectedDate;
+    final sourceDate = DateUtils.addDaysToDate(targetDate, -1);
+    final isTargetToday = DateUtils.isSameDay(targetDate, DateTime.now());
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Skopiować cały wczorajszy dzień?'),
-        content: const Text(
-          'Wszystkie posiłki z wczoraj zostaną dodane do dzisiejszego dnia.',
+        title: Text(isTargetToday
+            ? 'Skopiować cały wczorajszy dzień?'
+            : 'Skopiować dzień poprzedni?'),
+        content: Text(
+          isTargetToday
+              ? 'Wszystkie posiłki z wczoraj zostaną dodane do dzisiejszego dnia.'
+              : 'Wszystkie posiłki z ${_dateLabel(sourceDate)} zostaną dodane do ${_dateLabel(targetDate)}.',
         ),
         actions: [
           TextButton(
@@ -205,8 +212,8 @@ class DiaryScreen extends ConsumerWidget {
             backgroundColor: AppColors.primaryGreenDark,
             content: Text(
               copies.isEmpty
-                  ? 'Wczorajszy dzień nie zawierał żadnych posiłków.'
-                  : 'Skopiowano ${copies.length} pozycji z wczoraj!',
+                  ? 'Dzień poprzedni (${_dateLabel(sourceDate)}) nie zawierał żadnych posiłków.'
+                  : 'Skopiowano ${copies.length} pozycji z ${_dateLabel(sourceDate)}!',
             ),
             behavior: SnackBarBehavior.floating,
           ),

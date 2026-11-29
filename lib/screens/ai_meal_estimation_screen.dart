@@ -832,11 +832,21 @@ class _AiMealEstimationScreenState
                 ),
               ),
               onPressed: () async {
-                final grams = double.tryParse(_customGramsController.text);
-                final cal = double.tryParse(_customCaloriesController.text);
-                final p = double.tryParse(_customProteinController.text);
-                final c = double.tryParse(_customCarbsController.text);
-                final f = double.tryParse(_customFatController.text);
+                double? parseInput(TextEditingController c) {
+                  final raw = c.text.trim().replaceAll(',', '.');
+                  if (raw.isEmpty) return null;
+                  final val = double.tryParse(raw);
+                  return (val != null && val.isFinite && val >= 0) ? val : null;
+                }
+
+                final grams = parseInput(_customGramsController);
+                final cal = parseInput(_customCaloriesController);
+                final p = parseInput(_customProteinController);
+                final c = parseInput(_customCarbsController);
+                final f = parseInput(_customFatController);
+                final displayTitle = _customNameController.text.trim().isNotEmpty
+                    ? _customNameController.text.trim()
+                    : result.mealName;
 
                 final success = await notifier.saveToDiary(
                   customizedMealName: _customNameController.text,
@@ -848,10 +858,12 @@ class _AiMealEstimationScreenState
                 );
 
                 if (context.mounted && success) {
+                  _promptController.clear();
+                  notifier.reset();
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
-                        'Dodano "${_customNameController.text.trim().isNotEmpty ? _customNameController.text.trim() : result.mealName}" do posiłku ${state.targetMealType.displayName}!',
+                        'Dodano "$displayTitle" do posiłku ${state.targetMealType.displayName}!',
                       ),
                       behavior: SnackBarBehavior.floating,
                       backgroundColor: const Color(0xFF10B981),

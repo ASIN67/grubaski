@@ -70,11 +70,18 @@ class _AiMacroFinisherSheetState extends ConsumerState<AiMacroFinisherSheet> {
 
     try {
       final service = ref.read(aiMealServiceProvider);
+      final isLowRemaining = widget.remainingCalories <= 50;
       final results = await service.suggestMealsForRemainingMacro(
-        remainingCalories: widget.remainingCalories > 50 ? widget.remainingCalories : 250,
-        remainingProtein: widget.remainingProtein > 5 ? widget.remainingProtein : 20.0,
-        remainingCarbs: widget.remainingCarbs > 5 ? widget.remainingCarbs : 25.0,
-        remainingFat: widget.remainingFat > 2 ? widget.remainingFat : 8.0,
+        remainingCalories: isLowRemaining ? 200 : widget.remainingCalories,
+        remainingProtein: isLowRemaining
+            ? 15.0
+            : widget.remainingProtein.clamp(0.0, 300.0),
+        remainingCarbs: isLowRemaining
+            ? 15.0
+            : widget.remainingCarbs.clamp(0.0, 500.0),
+        remainingFat: isLowRemaining
+            ? 6.0
+            : widget.remainingFat.clamp(0.0, 200.0),
         dietaryPreferences: _prefController.text.trim().isNotEmpty
             ? _prefController.text.trim()
             : null,
@@ -186,7 +193,9 @@ class _AiMacroFinisherSheetState extends ConsumerState<AiMacroFinisherSheet> {
                             ),
                           ),
                           Text(
-                            'Pozostało: ${widget.remainingCalories} kcal • B: ${widget.remainingProtein.toStringAsFixed(1)}g, W: ${widget.remainingCarbs.toStringAsFixed(1)}g, T: ${widget.remainingFat.toStringAsFixed(1)}g',
+                            widget.remainingCalories <= 50
+                                ? 'Cel prawie osiągnięty — propozycje lekkich przekąsek (~200 kcal)'
+                                : 'Pozostało: ${widget.remainingCalories} kcal • B: ${widget.remainingProtein.toStringAsFixed(1)}g, W: ${widget.remainingCarbs.toStringAsFixed(1)}g, T: ${widget.remainingFat.toStringAsFixed(1)}g',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: colorScheme.onSurfaceVariant,
                             ),
@@ -318,7 +327,24 @@ class _SuggestionCard extends StatefulWidget {
 }
 
 class _SuggestionCardState extends State<_SuggestionCard> {
-  MealType _selectedMeal = MealType.dinner;
+  late MealType _selectedMeal;
+
+  @override
+  void initState() {
+    super.initState();
+    final hour = DateTime.now().hour;
+    if (hour < 10) {
+      _selectedMeal = MealType.breakfast;
+    } else if (hour < 12) {
+      _selectedMeal = MealType.secondBreakfast;
+    } else if (hour < 16) {
+      _selectedMeal = MealType.lunch;
+    } else if (hour < 18) {
+      _selectedMeal = MealType.snacks;
+    } else {
+      _selectedMeal = MealType.dinner;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

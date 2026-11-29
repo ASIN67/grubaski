@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/models.dart';
 import '../services/recipe_service.dart';
@@ -39,23 +40,38 @@ class RecipeState {
 class RecipeNotifier extends StateNotifier<RecipeState> {
   final RecipeService _recipeService;
   final Ref _ref;
+  Timer? _searchDebounce;
+  int _requestToken = 0;
 
   RecipeNotifier(this._recipeService, this._ref) : super(const RecipeState()) {
     loadRecipes();
   }
 
-  Future<void> loadRecipes() async {
-    state = state.copyWith(isLoading: true, clearError: true);
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
+
+  Future<void> loadRecipes({bool showLoading = true}) async {
+    final token = ++_requestToken;
+    if (showLoading || state.recipes.isEmpty) {
+      state = state.copyWith(isLoading: true, clearError: true);
+    } else {
+      state = state.copyWith(clearError: true);
+    }
     try {
       final list = await _recipeService.getRecipes(
         category: state.selectedCategory,
         searchQuery: state.searchQuery,
       );
+      if (!mounted || token != _requestToken) return;
       state = state.copyWith(
         isLoading: false,
         recipes: list,
       );
     } catch (e) {
+      if (!mounted || token != _requestToken) return;
       state = state.copyWith(
         isLoading: false,
         errorMessage: 'Nie udało się pobrać przepisów: $e',
@@ -70,8 +86,13 @@ class RecipeNotifier extends StateNotifier<RecipeState> {
   }
 
   void setSearchQuery(String query) {
+    _searchDebounce?.cancel();
     state = state.copyWith(searchQuery: query);
-    loadRecipes();
+    _searchDebounce = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) {
+        loadRecipes(showLoading: state.recipes.isEmpty);
+      }
+    });
   }
 
   Future<CommunityRecipe> publishRecipe({

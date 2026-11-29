@@ -198,7 +198,7 @@ class AiMealSuggestion {
 
   FoodProduct toFoodProduct() {
     return FoodProduct(
-      id: 'ai_${const Uuid().v4()}',
+      id: 'ai_portion_${const Uuid().v4()}',
       name: '✨ $title',
       brand: 'AI Dokończ moje makro',
       caloriesPer100g: calories.toDouble(),

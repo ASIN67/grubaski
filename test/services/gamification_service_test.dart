@@ -144,7 +144,7 @@ void main() {
       );
     });
 
-    test('Reduction (Redukcja) requires calories up to (target + 100 kcal) and downwards with min 400 kcal', () {
+    test('Reduction (Redukcja) requires calories up to (target + 100 kcal) and at least 55% of target (min 800 kcal)', () {
       const target = 1800;
       const goal = WeightGoal.reduction;
 
@@ -176,14 +176,22 @@ void main() {
         isTrue,
       );
 
-      // Lower bound protection (empty or negligible days do not count as reduction)
+      // Lower bound protection (starvation/negligible days do not count as reduction)
+      expect(
+        GamificationService.isDayGoalAchieved(
+          consumedCalories: 990,
+          targetCalories: target,
+          goal: goal,
+        ),
+        isTrue,
+      );
       expect(
         GamificationService.isDayGoalAchieved(
           consumedCalories: 400,
           targetCalories: target,
           goal: goal,
         ),
-        isTrue,
+        isFalse,
       );
       expect(
         GamificationService.isDayGoalAchieved(

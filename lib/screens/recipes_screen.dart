@@ -160,6 +160,7 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
                         icon: const Icon(Icons.clear_rounded),
                         onPressed: () {
                           _searchController.clear();
+                          setState(() {});
                           ref.read(recipeProvider.notifier).setSearchQuery('');
                         },
                       )
@@ -173,6 +174,7 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               ),
               onChanged: (val) {
+                setState(() {});
                 ref.read(recipeProvider.notifier).setSearchQuery(val);
               },
             ),

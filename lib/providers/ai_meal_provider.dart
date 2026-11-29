@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:uuid/uuid.dart';
 import '../models/ai_meal_models.dart';
+import '../models/food_product.dart';
 import '../models/meal_type.dart';
 import '../repositories/diary_repository.dart';
 import '../repositories/product_repository.dart';
@@ -66,14 +68,13 @@ class AiMealState {
 class AiMealNotifier extends StateNotifier<AiMealState> {
   final AiMealService _service;
   final DiaryRepository _diaryRepo;
-  final ProductRepository _productRepo;
   final Ref _ref;
   final ImagePicker _picker = ImagePicker();
 
   AiMealNotifier(
     this._service,
     this._diaryRepo,
-    this._productRepo,
+    ProductRepository _,
     this._ref,
   ) : super(AiMealState(targetDate: DateTime.now()));
 
@@ -204,25 +205,20 @@ class AiMealNotifier extends StateNotifier<AiMealState> {
       final finalCarbs = customizedCarbs ?? estimation.carbsGrams;
       final finalFat = customizedFat ?? estimation.fatGrams;
 
-      // Create FoodProduct
-      final product = await _productRepo.createCustomProduct(
+      final safeGrams = finalGrams > 0 ? finalGrams : 100.0;
+
+      // Build transient FoodProduct snapshot for the diary without cluttering the user's "Własne" catalog
+      final product = FoodProduct(
+        id: 'ai_${const Uuid().v4()}',
         name: finalName,
         brand: 'AI Oszacowanie',
-        caloriesPer100g: finalGrams > 0
-            ? ((finalCalories * 100.0) / finalGrams).roundToDouble()
-            : finalCalories.roundToDouble(),
-        proteinPer100g: finalGrams > 0
-            ? ((finalProtein * 100.0) / finalGrams)
-            : finalProtein,
-        carbsPer100g: finalGrams > 0
-            ? ((finalCarbs * 100.0) / finalGrams)
-            : finalCarbs,
-        fatPer100g: finalGrams > 0
-            ? ((finalFat * 100.0) / finalGrams)
-            : finalFat,
-        servingSizeGrams: finalGrams > 0 ? finalGrams : 100.0,
+        caloriesPer100g: ((finalCalories * 100.0) / safeGrams).roundToDouble(),
+        proteinPer100g: (finalProtein * 100.0) / safeGrams,
+        carbsPer100g: (finalCarbs * 100.0) / safeGrams,
+        fatPer100g: (finalFat * 100.0) / safeGrams,
+        servingSizeGrams: safeGrams,
         servingName: 'porcja',
-        sharePublicly: false,
+        isCustom: true,
       );
 
       // Save to diary
@@ -233,7 +229,7 @@ class AiMealNotifier extends StateNotifier<AiMealState> {
         dateKey: dateKey,
         mealType: state.targetMealType,
         product: product,
-        grams: finalGrams > 0 ? finalGrams : 100.0,
+        grams: safeGrams,
       );
 
       // Trigger UI refreshes safely

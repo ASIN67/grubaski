@@ -48,6 +48,7 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
       text: latestWeight > 0 ? latestWeight.toStringAsFixed(1) : '',
     );
     DateTime selectedDate = DateTime.now();
+    String? errorText;
 
     final result = await showDialog<bool>(
       context: context,
@@ -76,12 +77,18 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
                     FilteringTextInputFormatter.allow(
                         RegExp(r'^\d+([.,]\d{0,1})?')),
                   ],
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Waga (kg)',
                     hintText: 'np. 74.5',
                     suffixText: 'kg',
-                    prefixIcon: Icon(Icons.scale),
+                    prefixIcon: const Icon(Icons.scale),
+                    errorText: errorText,
                   ),
+                  onChanged: (_) {
+                    if (errorText != null) {
+                      setDialogState(() => errorText = null);
+                    }
+                  },
                 ),
                 const SizedBox(height: 14),
                 ListTile(
@@ -121,6 +128,10 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
                   final weight = double.tryParse(text);
                   if (weight != null && weight > 20 && weight < 400) {
                     Navigator.of(ctx).pop(true);
+                  } else {
+                    setDialogState(() {
+                      errorText = 'Podaj wagę między 20 a 400 kg.';
+                    });
                   }
                 },
                 style:
@@ -142,10 +153,10 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
               date: selectedDate,
             );
 
-        // Also update biometrics in profile
+        // Sync current weight in profile without overwriting custom/Coach calorie targets
         await ref
             .read(userProfileProvider.notifier)
-            .updateBiometrics(startWeightKg: weight);
+            .updateBiometrics(startWeightKg: weight, recalculateGoals: false);
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -235,6 +246,7 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
 
   Widget _buildWeightView(BuildContext context) {
     final userProfile = ref.watch(userProfileProvider);
+    final allWeightEntries = ref.watch(weightProvider);
     final weightEntries = ref.watch(weightChartEntriesProvider);
     final latestWeightEntry = ref.watch(latestWeightProvider);
     final totalWeightChange = ref.watch(weightChangeProvider);
@@ -308,7 +320,83 @@ class _ProgressScreenState extends ConsumerState<ProgressScreen> {
               );
             },
           ),
+
+          if (allWeightEntries.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            _buildWeightHistorySection(context, allWeightEntries),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildWeightHistorySection(
+    BuildContext context,
+    List<WeightEntry> entries,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Card(
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+          width: 1,
+        ),
+      ),
+      color: isDark ? AppColors.darkCard : AppColors.lightCard,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Historia pomiarów wagi',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            for (final entry in entries.take(15))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: const Icon(Icons.monitor_weight_outlined,
+                    size: 20, color: AppColors.primary),
+                title: Text(
+                  '${entry.weightKg.toStringAsFixed(1)} kg',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 14),
+                ),
+                subtitle: Text(
+                  DateFormatter.formatPolishDisplayDate(entry.date),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDark
+                        ? AppColors.darkTextSecondary
+                        : AppColors.lightTextSecondary,
+                  ),
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                  tooltip: 'Usuń pomiar wagi',
+                  onPressed: () async {
+                    await ref
+                        .read(weightProvider.notifier)
+                        .deleteEntry(entry.id);
+                    final nextLatest = ref.read(latestWeightProvider);
+                    if (nextLatest != null) {
+                      await ref
+                          .read(userProfileProvider.notifier)
+                          .updateBiometrics(
+                            startWeightKg: nextLatest.weightKg,
+                            recalculateGoals: false,
+                          );
+                    }
+                  },
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

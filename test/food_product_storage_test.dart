@@ -102,6 +102,34 @@ void main() {
     expect(savedQuickAdd.usesPortions, isTrue);
     expect(savedQuickAdd.isRecipe, isFalse);
     expect(savedQuickAdd.caloriesPer100g, 750);
+
+    const communityRecipeProduct = FoodProduct(
+      id: 'recipe_123',
+      name: '🍲 Owsianka (porcja)',
+      brand: 'Przepis: Anna',
+      caloriesPer100g: 420,
+      proteinPer100g: 22,
+      carbsPer100g: 55,
+      fatPer100g: 10,
+      servingSizeGrams: 100.0,
+      servingName: 'porcja',
+      isCustom: true,
+    );
+    expect(communityRecipeProduct.usesPortions, isTrue);
+
+    const aiSuggestionProduct = FoodProduct(
+      id: 'ai_portion_456',
+      name: '✨ Szejk białkowy',
+      brand: 'AI Dokończ moje makro',
+      caloriesPer100g: 320,
+      proteinPer100g: 30,
+      carbsPer100g: 35,
+      fatPer100g: 4,
+      servingSizeGrams: 100.0,
+      servingName: 'porcja',
+      isCustom: true,
+    );
+    expect(aiSuggestionProduct.usesPortions, isTrue);
   });
 }
 

@@ -39,8 +39,13 @@ class FoodProduct {
 
   bool get isRecipe => recipeIngredients.isNotEmpty;
 
-  /// For recipes and quick entries, the stored nutrition base is one portion.
-  bool get usesPortions => isRecipe || isQuickAdd;
+  /// For recipes, community recipes, AI portion suggestions, and quick entries,
+  /// the stored nutrition base is one portion.
+  bool get usesPortions =>
+      isRecipe ||
+      isQuickAdd ||
+      id.startsWith('recipe_') ||
+      id.startsWith('ai_portion_');
 
   /// Calculates calories for a specific portion in grams.
   double caloriesForGrams(double grams) => caloriesPer100g * (grams / 100.0);

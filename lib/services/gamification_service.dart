@@ -15,12 +15,16 @@ class GamificationService {
   /// Energy equivalent in kilocalories required to gain or lose 1 kg of body fat.
   static const double kcalPerKgFat = 7700.0;
 
+  /// Minimum sensible daily intake on reduction to prevent starvation from earning streaks.
+  static double minReductionCalories(int targetCalories) =>
+      math.max(800.0, (targetCalories * 0.55).roundToDouble());
+
   /// Verifies whether consumed calories on a given day satisfy the user's diet goal.
   ///
   /// User specifications:
   /// - Maintenance (Utrzymanie): target +- 100 kcal
   /// - Surplus (Masa): from (target - 100 kcal) and upwards
-  /// - Reduction (Redukcja): up to (target + 100 kcal) and downwards (min. 400 kcal logged)
+  /// - Reduction (Redukcja): up to (target + 100 kcal) and at least 55% of target (min 800 kcal)
   static bool isDayGoalAchieved({
     required double consumedCalories,
     required int targetCalories,
@@ -34,7 +38,7 @@ class GamificationService {
         return consumedCalories >= (targetCalories - 100);
       case WeightGoal.reduction:
         return consumedCalories <= (targetCalories + 100) &&
-            consumedCalories >= 400.0;
+            consumedCalories >= minReductionCalories(targetCalories);
     }
   }
 
@@ -52,7 +56,7 @@ class GamificationService {
 
     final todaySummary = diaryRepo.getDailySummaryForDate(today);
     final double todayCalories = todaySummary.totalCalories;
-    final bool isTodayLogged = todayCalories >= 400.0;
+    final bool isTodayLogged = todayCalories > 0;
     final bool isTodayAchieved = isDayGoalAchieved(
       consumedCalories: todayCalories,
       targetCalories: target,
@@ -138,7 +142,7 @@ class GamificationService {
     switch (goal) {
       case WeightGoal.reduction:
         ruleExplanation =
-            'Redukcja: do ${target + 100} kcal (+100 kcal marginesu)';
+            'Redukcja: ${minReductionCalories(target).round()} – ${target + 100} kcal (+100 kcal marginesu)';
       case WeightGoal.surplus:
         ruleExplanation =
             'Masa: od ${target - 100} kcal w górę (-100 kcal marginesu)';

@@ -303,7 +303,7 @@ class _MealEntryTile extends StatelessWidget {
 
   String get _amountLabel {
     if (entry.product.isQuickAdd) return 'Szybki wpis';
-    if (entry.product.isRecipe) {
+    if (entry.product.usesPortions) {
       final servings = entry.grams / 100;
       return Intl.plural(
         servings,

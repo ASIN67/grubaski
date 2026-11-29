@@ -34,4 +34,8 @@ class BodyMeasurementsRepository {
       ),
     );
   }
+
+  Future<void> delete(DateTime date) {
+    return _box.delete(DateFormatter.toDateKey(date));
+  }
 }

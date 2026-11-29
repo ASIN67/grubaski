@@ -36,6 +36,7 @@ class _CreateCustomProductScreenState extends State<CreateCustomProductScreen> {
   late final TextEditingController _servingNameController;
 
   bool _isSaving = false;
+  bool _sharePublicly = false;
 
   @override
   void initState() {
@@ -119,10 +120,12 @@ class _CreateCustomProductScreenState extends State<CreateCustomProductScreen> {
         isCustom: true,
       );
 
-      // Save locally to Hive box and immediately upload to Supabase public_products
+      // Save locally to Hive box and upload publicly only when user opts in
       final productRepo = ProductRepository();
       await productRepo.saveProduct(product);
-      unawaited(productRepo.uploadProductToSupabase(product));
+      if (_sharePublicly) {
+        unawaited(productRepo.uploadProductToSupabase(product));
+      }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -465,7 +468,25 @@ class _CreateCustomProductScreenState extends State<CreateCustomProductScreen> {
                 ],
               ),
 
-              const SizedBox(height: 32),
+              const SizedBox(height: 20),
+
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                value: _sharePublicly,
+                onChanged: _isSaving
+                    ? null
+                    : (val) => setState(() => _sharePublicly = val),
+                title: const Text(
+                  'Udostępnij w publicznej bazie',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text(
+                  'Włącz tylko dla prawdziwych produktów sklepowych, aby inni też mogli je znaleźć.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+
+              const SizedBox(height: 16),
 
               FilledButton.icon(
                 onPressed: _isSaving ? null : _saveProduct,

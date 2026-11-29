@@ -18,7 +18,7 @@ class _CreateCommunityRecipeScreenState
 
   final _titleController = TextEditingController();
   final _descController = TextEditingController();
-  final _authorController = TextEditingController(text: 'Ja (Użytkownik)');
+  final _authorController = TextEditingController();
   final _prepTimeController = TextEditingController(text: '20');
   final _servingsController = TextEditingController(text: '1');
   final _kcalController = TextEditingController();
@@ -45,13 +45,12 @@ class _CreateCommunityRecipeScreenState
   @override
   void initState() {
     super.initState();
-    // Default initial 2 ingredients
-    _addIngredientField('Np. Pierś z kurczaka', '150g');
-    _addIngredientField('Np. Ryż basmati', '50g');
+    // Start with empty fields and clean hints so users don't accidentally publish sample text
+    _addIngredientField();
+    _addIngredientField();
 
-    // Default initial 2 steps
-    _addStepField('Ugotuj ryż i przygotuj mięso.');
-    _addStepField('Podsmaż kurczaka na patelni z przyprawami.');
+    _addStepField();
+    _addStepField();
   }
 
   void _addIngredientField([String name = '', String amount = '']) {
@@ -336,6 +335,7 @@ class _CreateCommunityRecipeScreenState
                     controller: _authorController,
                     decoration: InputDecoration(
                       labelText: 'Twój podpis / autor',
+                      hintText: 'np. Kasia',
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                   ),

@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../providers/auth_provider.dart';
 import '../providers/theme_provider.dart';
 import '../providers/user_profile_provider.dart';
+import '../providers/weight_provider.dart';
 import '../services/app_update_service.dart';
 import '../services/csv_export_service.dart';
 import '../services/hive_service.dart';
@@ -170,6 +171,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             weightKg: startWeight,
             heightCm: height,
             activityLevel: activity,
+            goal: currentGoal,
             targetWeightKg: targetWeight,
             weeklyPaceKg: weeklyPace,
           );
@@ -520,6 +522,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       width: double.infinity,
                       child: FilledButton.icon(
                         onPressed: () async {
+                          final weightChanged =
+                              (startWeight - profile.startWeightKg).abs() >=
+                                  0.05;
                           await ref
                               .read(userProfileProvider.notifier)
                               .updateBiometrics(
@@ -533,6 +538,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 weeklyPaceKg: weeklyPace,
                                 recalculateGoals: true,
                               );
+                          if (weightChanged) {
+                            await ref
+                                .read(weightProvider.notifier)
+                                .logWeight(weightKg: startWeight);
+                          }
 
                           if (context.mounted) {
                             Navigator.of(context).pop();
@@ -595,6 +605,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
 
     if (confirmed == true && mounted) {
+      await ref.read(authProvider.notifier).signOut();
       await HiveService.instance.clearAllData();
       await ref.read(userProfileProvider.notifier).reloadProfile();
 

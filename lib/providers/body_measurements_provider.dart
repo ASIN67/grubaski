@@ -24,6 +24,11 @@ class BodyMeasurementsNotifier
     if (mounted) refresh();
   }
 
+  Future<void> delete(DateTime date) async {
+    await _repository.delete(date);
+    if (mounted) refresh();
+  }
+
   void refresh() {
     state = _repository.getEntries();
   }
