@@ -369,6 +369,7 @@ class ProductRepository {
     final queryNorm = normalizeForSearch(cleanQuery);
     final queryTokens = tokenizeForSearch(cleanQuery);
     final queryStems = queryTokens.map(polishStem).toList(growable: false);
+    final isNumericQuery = RegExp(r'^\d+$').hasMatch(cleanQuery);
 
     final scored = <_ScoredProduct>[];
     final index = _getIndex();
@@ -386,7 +387,7 @@ class ProductRepository {
         queryNorm: queryNorm,
         queryTokens: queryTokens,
         queryStems: queryStems,
-        cleanBarcodeQuery: cleanQuery,
+        cleanBarcodeQuery: isNumericQuery ? cleanQuery : '',
       );
 
       if (score > 0) {
@@ -414,42 +415,32 @@ class ProductRepository {
   }) {
     var baseScore = 0;
 
-    // 1. Exact match on name
-    if (nameNorm == queryNorm) {
-      baseScore = 1000;
-    }
-    // 2. Starts-with match on name
-    else if (nameNorm.startsWith(queryNorm)) {
-      final closeness = (30 - (nameNorm.length - queryNorm.length)).clamp(0, 30);
-      baseScore = 800 + closeness;
-    }
-    // 3. Name contains query substring
-    else if (nameNorm.contains(queryNorm)) {
-      final idx = nameNorm.indexOf(queryNorm);
-      if (_isWordBoundary(nameNorm, idx)) {
-        baseScore = 650;
+    // 1-3. Exact, starts-with, or contains match on name via single indexOf scan
+    final nameIdx = nameNorm.indexOf(queryNorm);
+    if (nameIdx == 0) {
+      if (nameNorm.length == queryNorm.length) {
+        baseScore = 1000;
       } else {
-        baseScore = 500;
+        final closeness = (30 - (nameNorm.length - queryNorm.length)).clamp(0, 30);
+        baseScore = 800 + closeness;
+      }
+    } else if (nameIdx > 0) {
+      baseScore = _isWordBoundary(nameNorm, nameIdx) ? 650 : 500;
+    }
+
+    // Brand matching (single query match) — max score 450
+    if (baseScore < 450 && brandNorm != null) {
+      final brandIdx = brandNorm.indexOf(queryNorm);
+      if (brandIdx == 0) {
+        final brandScore = brandNorm.length == queryNorm.length ? 450 : 400;
+        if (brandScore > baseScore) baseScore = brandScore;
+      } else if (brandIdx > 0) {
+        if (300 > baseScore) baseScore = 300;
       }
     }
 
-    // Brand matching (single query match)
-    if (brandNorm != null) {
-      var brandScore = 0;
-      if (brandNorm == queryNorm) {
-        brandScore = 450;
-      } else if (brandNorm.startsWith(queryNorm)) {
-        brandScore = 400;
-      } else if (brandNorm.contains(queryNorm)) {
-        brandScore = 300;
-      }
-      if (brandScore > baseScore) {
-        baseScore = brandScore;
-      }
-    }
-
-    // Barcode matching
-    if (cleanBarcodeQuery.isNotEmpty && barcode.isNotEmpty) {
+    // Barcode matching — max score 950
+    if (baseScore < 950 && cleanBarcodeQuery.isNotEmpty && barcode.isNotEmpty) {
       var barcodeScore = 0;
       if (barcode == cleanBarcodeQuery) {
         barcodeScore = 950;
@@ -461,8 +452,8 @@ class ProductRepository {
       }
     }
 
-    // Multi-token Polish inflection & brand alias matching (when query has multiple words)
-    if (queryTokens.length > 1) {
+    // Multi-token Polish inflection & brand alias matching (when query has multiple words) — max score 470
+    if (baseScore < 470 && queryTokens.length > 1) {
       var matchedCount = 0;
       var allInName = true;
       var exactWordMatches = 0;
@@ -517,6 +508,10 @@ class ProductRepository {
           allInName = false;
         } else {
           allInName = false;
+          // Early exit if fewer than 3 tokens (all must match) or more than 1 miss on 3+ tokens
+          if (queryTokens.length < 3 || (i + 1 - matchedCount) > 1) {
+            break;
+          }
         }
       }
 

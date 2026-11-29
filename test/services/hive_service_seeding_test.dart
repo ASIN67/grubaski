@@ -104,6 +104,50 @@ void main() {
     expect(retrievedFavorite!.isFavorite, isTrue);
   });
 
+  test('Non-destructive migration from v7 to v8 adds expanded products and preserves favorites and custom items', () async {
+    Hive.init(tempDir.path);
+    hiveService.registerAdapters();
+
+    final productBox = await Hive.openBox<FoodProduct>(HiveService.foodProductsBoxName);
+    final settingsBox = await Hive.openBox<dynamic>(HiveService.settingsBoxName);
+
+    await settingsBox.put(HiveService.foodDatabaseSeededV7Key, true);
+    expect(hiveService.currentDatabaseVersion, equals(7));
+
+    const favoritedV7Product = FoodProduct(
+      id: 'seed-nab-skyr-naturalny-piatnica',
+      name: 'Skyr naturalny',
+      brand: 'Piątnica',
+      caloriesPer100g: 65.0,
+      proteinPer100g: 12.0,
+      carbsPer100g: 4.0,
+      fatPer100g: 0.0,
+      isFavorite: true,
+    );
+
+    const customUserProduct = FoodProduct(
+      id: 'custom-user-v7-item',
+      name: 'Własny shake v7',
+      caloriesPer100g: 120.0,
+      proteinPer100g: 15.0,
+      carbsPer100g: 10.0,
+      fatPer100g: 2.0,
+      isCustom: true,
+    );
+
+    await productBox.put(favoritedV7Product.id, favoritedV7Product);
+    await productBox.put(customUserProduct.id, customUserProduct);
+
+    await hiveService.seedDefaultProducts(force: false);
+
+    expect(settingsBox.get(HiveService.foodDatabaseSeededKey), isTrue);
+    expect(settingsBox.get(HiveService.foodDatabaseVersionKey), equals(8));
+    expect(productBox.length, equals(defaultFoodProducts.length + 1));
+    expect(productBox.get(favoritedV7Product.id)?.isFavorite, isTrue);
+    expect(productBox.get(customUserProduct.id)?.isCustom, isTrue);
+    expect(productBox.get('seed-exp-ret-govege-napoj-sojowy-bez-cukru'), isNotNull);
+  });
+
   test('Calling seedDefaultProducts without force when already seeded v2 does nothing', () async {
     await hiveService.init(customPath: tempDir.path);
     final countBefore = hiveService.foodProductsBox.length;

@@ -1,11 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grubasek/data/default_food_database.dart';
+import 'package:grubasek/data/default_recipes.dart';
 
 void main() {
   group('DefaultFoodDatabase Tests', () {
-    test('contains over 2800 predefined Polish food products', () {
-      expect(defaultFoodProducts.length, greaterThanOrEqualTo(2800));
-      expect(defaultFoodProducts.length, equals(3355));
+    test('contains over 5000 predefined Polish food products', () {
+      expect(defaultFoodProducts.length, greaterThanOrEqualTo(5000));
+      expect(defaultFoodProducts.length, equals(5094));
     });
 
     test('all product IDs are unique and non-empty', () {
@@ -101,6 +102,42 @@ void main() {
       expect(skyr.servingSizeGrams, equals(150.0));
       expect(skyr.caloriesForGrams(150.0), closeTo(97.5, 0.1));
       expect(skyr.proteinForGrams(150.0), closeTo(18.0, 0.1));
+    });
+  });
+
+  group('DefaultRecipes Tests', () {
+    test('contains at least 150 predefined recipes', () {
+      expect(defaultRecipes.length, greaterThanOrEqualTo(150));
+      expect(defaultRecipes.length, equals(160));
+    });
+
+    test('all recipe IDs are unique and non-empty', () {
+      final ids = <String>{};
+      for (final recipe in defaultRecipes) {
+        expect(recipe.id.trim(), isNotEmpty);
+        expect(
+          ids.contains(recipe.id),
+          isFalse,
+          reason: 'Duplicate recipe ID found: ${recipe.id}',
+        );
+        ids.add(recipe.id);
+      }
+    });
+
+    test('all recipes have valid category, ingredients, steps, calories, and servings', () {
+      const validCategories = ['Śniadanie', 'Obiad', 'Kolacja', 'Przekąska'];
+      for (final recipe in defaultRecipes) {
+        expect(recipe.title.trim(), isNotEmpty, reason: 'Empty title: ${recipe.id}');
+        expect(
+          validCategories.contains(recipe.category),
+          isTrue,
+          reason: 'Invalid category "${recipe.category}" for recipe ${recipe.id}',
+        );
+        expect(recipe.ingredients, isNotEmpty, reason: 'No ingredients: ${recipe.id}');
+        expect(recipe.steps, isNotEmpty, reason: 'No steps: ${recipe.id}');
+        expect(recipe.caloriesPerServing, greaterThan(0), reason: 'Non-positive calories: ${recipe.id}');
+        expect(recipe.servings, greaterThan(0), reason: 'Non-positive servings: ${recipe.id}');
+      }
     });
   });
 }

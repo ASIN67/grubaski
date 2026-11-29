@@ -1,6 +1,11 @@
 import '../models/recipe_model.dart';
+import 'recipes/expanded_breakfasts_and_snacks.dart';
+import 'recipes/expanded_mains_and_dinners.dart';
 
-/// Predefined catalog of 40 high-protein, balanced Polish fit recipes.
+export 'recipes/expanded_breakfasts_and_snacks.dart';
+export 'recipes/expanded_mains_and_dinners.dart';
+
+/// Predefined catalog of 160 high-protein, balanced Polish fit recipes.
 /// Available offline out-of-the-box and synchronized with Supabase public_recipes.
 final List<CommunityRecipe> defaultRecipes = [
   // ==========================================
@@ -1157,4 +1162,6 @@ final List<CommunityRecipe> defaultRecipes = [
     isVerified: true,
     createdAt: DateTime(2026, 11, 23),
   ),
+  ...expandedBreakfastsAndSnacksRecipes,
+  ...expandedMainsAndDinnersRecipes,
 ];
