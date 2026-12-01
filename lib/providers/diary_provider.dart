@@ -375,6 +375,74 @@ class DiaryNotifier extends StateNotifier<DiaryState> {
     }
     return copies;
   }
+
+  /// Copies all entries from [sourceMeal] on [sourceDateKey] into [targetMeal] on [targetDateKey].
+  Future<int> copyMealByKeys({
+    required String sourceDateKey,
+    required MealType sourceMeal,
+    required String targetDateKey,
+    required MealType targetMeal,
+  }) async {
+    final count = await _repository.copyMeal(
+      sourceDateKey: sourceDateKey,
+      sourceMeal: sourceMeal,
+      targetDateKey: targetDateKey,
+      targetMeal: targetMeal,
+    );
+    if (count > 0 && targetDateKey == state.dateKey) {
+      refresh();
+    }
+    return count;
+  }
+
+  /// Copies all entries from [sourceDateKey] into [targetDateKey] and returns the number copied.
+  Future<int> copyDay({
+    required String sourceDateKey,
+    required String targetDateKey,
+  }) async {
+    final count = await _repository.copyDay(
+      sourceDateKey: sourceDateKey,
+      targetDateKey: targetDateKey,
+    );
+    if (count > 0 && targetDateKey == state.dateKey) {
+      refresh();
+    }
+    return count;
+  }
+
+  /// Moves or duplicates an existing entry to [targetDateKey] and [targetMeal].
+  Future<MealEntry?> moveOrDuplicateEntry({
+    required String entryId,
+    required String targetDateKey,
+    required MealType targetMeal,
+    bool removeOriginal = true,
+  }) async {
+    final originalDateKey = _repository.getEntryById(entryId)?.dateKey;
+    final result = await _repository.moveOrDuplicateEntry(
+      entryId: entryId,
+      targetDateKey: targetDateKey,
+      targetMeal: targetMeal,
+      removeOriginal: removeOriginal,
+    );
+    if (result != null &&
+        (targetDateKey == state.dateKey || originalDateKey == state.dateKey)) {
+      refresh();
+    }
+    return result;
+  }
+
+  /// Returns up to [limit] most frequent products logged for [mealType] in the past [lookbackDays] days.
+  List<FoodProduct> getMostFrequentProductsForMeal(
+    MealType mealType, {
+    int lookbackDays = 30,
+    int limit = 8,
+  }) {
+    return _repository.getMostFrequentProductsForMeal(
+      mealType,
+      lookbackDays: lookbackDays,
+      limit: limit,
+    );
+  }
 }
 
 /// Global provider for [DiaryNotifier] state.
@@ -409,4 +477,13 @@ final mealEntriesFamily =
 final mealCaloriesFamily = Provider.family<double, MealType>((ref, mealType) {
   final state = ref.watch(diaryProvider);
   return state.caloriesByMeal[mealType] ?? 0.0;
+});
+
+/// Extracted provider for most frequently logged products for a given [MealType].
+final frequentProductsForMealProvider =
+    Provider.family<List<FoodProduct>, MealType>((ref, mealType) {
+  ref.watch(diaryProvider);
+  return ref
+      .read(diaryRepositoryProvider)
+      .getMostFrequentProductsForMeal(mealType);
 });

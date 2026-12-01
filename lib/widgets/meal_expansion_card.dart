@@ -5,7 +5,15 @@ import '../models/meal_entry.dart';
 import '../models/meal_type.dart';
 import '../utils/app_colors.dart';
 
-enum MealCardAction { copyFromYesterday, copyToMeal, quickAdd, aiEstimate }
+enum MealCardAction {
+  copyFromYesterday,
+  copyToMeal,
+  saveAsPreset,
+  quickAdd,
+  aiEstimate,
+}
+
+enum _EntryRowAction { move, duplicate }
 
 /// A collapsible card with meal totals, entry actions, and product shortcuts.
 class MealExpansionCard extends StatefulWidget {
@@ -15,6 +23,8 @@ class MealExpansionCard extends StatefulWidget {
   final void Function(MealEntry entry) onDeleteEntry;
   final void Function(MealEntry entry)? onTapEntry;
   final void Function(MealEntry entry)? onUndoDelete;
+  final void Function(MealEntry entry)? onMoveEntry;
+  final void Function(MealEntry entry)? onDuplicateEntry;
   final ValueChanged<MealCardAction>? onAction;
   final bool canCopyFromYesterday;
   final bool? isInitiallyExpanded;
@@ -29,6 +39,8 @@ class MealExpansionCard extends StatefulWidget {
     void Function(MealEntry entry)? onDelete,
     this.onTapEntry,
     this.onUndoDelete,
+    this.onMoveEntry,
+    this.onDuplicateEntry,
     this.onAction,
     this.canCopyFromYesterday = true,
     this.isInitiallyExpanded,
@@ -204,10 +216,12 @@ class _MealExpansionCardState extends State<MealExpansionCard> {
         const PopupMenuItem(
           value: MealCardAction.aiEstimate,
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.auto_awesome_rounded, size: 16, color: Color(0xFFEC4899)),
+              Icon(Icons.auto_awesome_rounded,
+                  size: 16, color: Color(0xFFEC4899)),
               SizedBox(width: 8),
-              Text('✨ Oszacuj przez AI'),
+              Flexible(child: Text('✨ Oszacuj przez AI')),
             ],
           ),
         ),
@@ -218,12 +232,38 @@ class _MealExpansionCardState extends State<MealExpansionCard> {
         PopupMenuItem(
           value: MealCardAction.copyFromYesterday,
           enabled: widget.canCopyFromYesterday,
-          child: const Text('Skopiuj z wczoraj'),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.history_rounded, size: 18),
+              SizedBox(width: 8),
+              Flexible(child: Text('Kopiuj z wczoraj')),
+            ],
+          ),
         ),
         PopupMenuItem(
           value: MealCardAction.copyToMeal,
           enabled: widget.entries.isNotEmpty,
-          child: const Text('Skopiuj do innego dnia/posiłku'),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.content_copy_rounded, size: 18),
+              SizedBox(width: 8),
+              Flexible(child: Text('Skopiuj do innego dnia/posiłku')),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: MealCardAction.saveAsPreset,
+          enabled: widget.entries.isNotEmpty,
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.bookmark_add_outlined, size: 18),
+              SizedBox(width: 8),
+              Flexible(child: Text('Zapisz jako mój zestaw')),
+            ],
+          ),
         ),
       ],
     );
@@ -256,6 +296,8 @@ class _MealExpansionCardState extends State<MealExpansionCard> {
             itemBuilder: (context, index) {
               final entry = widget.entries[index];
               final onTapEntry = widget.onTapEntry;
+              final onMoveEntry = widget.onMoveEntry;
+              final onDuplicateEntry = widget.onDuplicateEntry;
               return Dismissible(
                 key: ValueKey(entry.id),
                 direction: DismissDirection.endToStart,
@@ -273,6 +315,11 @@ class _MealExpansionCardState extends State<MealExpansionCard> {
                 child: _MealEntryTile(
                   entry: entry,
                   onTap: onTapEntry == null ? null : () => onTapEntry(entry),
+                  onMove:
+                      onMoveEntry == null ? null : () => onMoveEntry(entry),
+                  onDuplicate: onDuplicateEntry == null
+                      ? null
+                      : () => onDuplicateEntry(entry),
                 ),
               );
             },
@@ -298,8 +345,15 @@ class _MealEntryTile extends StatelessWidget {
 
   final MealEntry entry;
   final VoidCallback? onTap;
+  final VoidCallback? onMove;
+  final VoidCallback? onDuplicate;
 
-  const _MealEntryTile({required this.entry, this.onTap});
+  const _MealEntryTile({
+    required this.entry,
+    this.onTap,
+    this.onMove,
+    this.onDuplicate,
+  });
 
   String get _amountLabel {
     if (entry.product.isQuickAdd) return 'Szybki wpis';
@@ -376,14 +430,59 @@ class _MealEntryTile extends StatelessWidget {
               ),
             ),
             if (onTap != null) ...[
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Icon(
                 Icons.edit_outlined,
-                size: 17,
+                size: 16,
                 color: AppColors.textSecondary(context),
                 semanticLabel: 'Edytuj wpis',
               ),
             ],
+            if (onMove != null || onDuplicate != null)
+              PopupMenuButton<_EntryRowAction>(
+                tooltip: 'Opcje wpisu „${entry.product.name}”',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                icon: Icon(
+                  Icons.more_vert_rounded,
+                  size: 18,
+                  color: AppColors.textSecondary(context),
+                ),
+                onSelected: (action) {
+                  switch (action) {
+                    case _EntryRowAction.move:
+                      onMove?.call();
+                    case _EntryRowAction.duplicate:
+                      onDuplicate?.call();
+                  }
+                },
+                itemBuilder: (context) => [
+                  if (onMove != null)
+                    const PopupMenuItem(
+                      value: _EntryRowAction.move,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.drive_file_move_outline, size: 18),
+                          SizedBox(width: 8),
+                          Flexible(child: Text('Przenieś do...')),
+                        ],
+                      ),
+                    ),
+                  if (onDuplicate != null)
+                    const PopupMenuItem(
+                      value: _EntryRowAction.duplicate,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.copy_all_rounded, size: 18),
+                          SizedBox(width: 8),
+                          Flexible(child: Text('Duplikuj tutaj')),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
           ],
         ),
       ),

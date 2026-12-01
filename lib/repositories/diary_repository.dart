@@ -218,6 +218,27 @@ class DiaryRepository {
     return entry;
   }
 
+  /// Adds multiple food items into a meal in a single batch write.
+  Future<List<MealEntry>> addEntries({
+    required String dateKey,
+    required MealType mealType,
+    required List<({FoodProduct product, double grams})> items,
+  }) async {
+    if (items.isEmpty) return const [];
+    final entries = [
+      for (final item in items)
+        MealEntry(
+          id: _uuid.v4(),
+          dateKey: dateKey,
+          mealType: mealType,
+          grams: item.grams,
+          product: item.product,
+        ),
+    ];
+    await _box.putAll({for (final entry in entries) entry.id: entry});
+    return entries;
+  }
+
   /// Saves or updates a [MealEntry] in storage using its [MealEntry.id] as key.
   Future<void> saveEntry(MealEntry entry) async {
     await _box.put(entry.id, entry);
@@ -279,6 +300,122 @@ class DiaryRepository {
 
     await _box.deleteAll(toDelete);
     await _recordDeletedIds(toDelete);
+  }
+
+  /// Copies all entries from [sourceDateKey] into [targetDateKey] and returns the count of created copies.
+  Future<int> copyDay({
+    required String sourceDateKey,
+    required String targetDateKey,
+  }) async {
+    if (sourceDateKey == targetDateKey) return 0;
+    final copies = await copyDayEntries(
+      sourceDateKey: sourceDateKey,
+      targetDateKey: targetDateKey,
+    );
+    return copies.length;
+  }
+
+  /// Copies all entries from [sourceMeal] on [sourceDateKey] into [targetMeal] on [targetDateKey]
+  /// and returns the count of created copies.
+  Future<int> copyMeal({
+    required String sourceDateKey,
+    required MealType sourceMeal,
+    required String targetDateKey,
+    required MealType targetMeal,
+  }) async {
+    final copies = await copyMealEntries(
+      sourceDateKey: sourceDateKey,
+      sourceMealType: sourceMeal,
+      targetDateKey: targetDateKey,
+      targetMealType: targetMeal,
+    );
+    return copies.length;
+  }
+
+  /// Moves or duplicates an existing entry to [targetDateKey] and [targetMeal].
+  /// When [removeOriginal] is true, updates the original entry in place.
+  /// When false, saves a duplicate entry with a fresh ID.
+  Future<MealEntry?> moveOrDuplicateEntry({
+    required String entryId,
+    required String targetDateKey,
+    required MealType targetMeal,
+    bool removeOriginal = true,
+  }) async {
+    final existing = getEntryById(entryId);
+    if (existing == null) return null;
+
+    if (removeOriginal) {
+      if (existing.dateKey == targetDateKey && existing.mealType == targetMeal) {
+        return existing;
+      }
+      final moved = existing.copyWith(
+        dateKey: targetDateKey,
+        mealType: targetMeal,
+      );
+      await saveEntry(moved);
+      return moved;
+    }
+
+    final duplicate = existing.copyWith(
+      id: _uuid.v4(),
+      dateKey: targetDateKey,
+      mealType: targetMeal,
+    );
+    await saveEntry(duplicate);
+    return duplicate;
+  }
+
+  /// Returns up to [limit] most frequently logged non-quick-add products for [mealType]
+  /// across the past [lookbackDays] days (inclusive of today).
+  List<FoodProduct> getMostFrequentProductsForMeal(
+    MealType mealType, {
+    int lookbackDays = 30,
+    int limit = 8,
+  }) {
+    if (lookbackDays <= 0 || limit <= 0) return const [];
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final cutoff = today.subtract(Duration(days: lookbackDays));
+    final todayKey = DateFormatter.toDateKey(today);
+    final cutoffKey = DateFormatter.toDateKey(cutoff);
+
+    final statsByProductId = <String, _ProductMealFrequency>{};
+
+    for (final entry in _box.values) {
+      if (entry.mealType != mealType) continue;
+      if (entry.product.isQuickAdd) continue;
+      if (entry.dateKey.compareTo(cutoffKey) < 0 ||
+          entry.dateKey.compareTo(todayKey) > 0) {
+        continue;
+      }
+
+      final existing = statsByProductId[entry.product.id];
+      if (existing == null) {
+        statsByProductId[entry.product.id] = _ProductMealFrequency(
+          product: entry.product,
+          count: 1,
+          latestDateKey: entry.dateKey,
+        );
+      } else {
+        existing.count += 1;
+        if (entry.dateKey.compareTo(existing.latestDateKey) >= 0) {
+          existing.latestDateKey = entry.dateKey;
+          existing.product = entry.product;
+        }
+      }
+    }
+
+    final ranked = statsByProductId.values.toList()
+      ..sort((a, b) {
+        final countCompare = b.count.compareTo(a.count);
+        if (countCompare != 0) return countCompare;
+        final dateCompare = b.latestDateKey.compareTo(a.latestDateKey);
+        if (dateCompare != 0) return dateCompare;
+        return a.product.name.compareTo(b.product.name);
+      });
+
+    return ranked.take(limit).map((item) => item.product).toList();
   }
 
   /// Copies all entries from [sourceDateKey] into [targetDateKey] with new unique IDs.
@@ -359,4 +496,16 @@ class DiaryRepository {
   ValueListenable<Box<MealEntry>> get entriesListenable {
     return _box.listenable();
   }
+}
+
+class _ProductMealFrequency {
+  FoodProduct product;
+  int count;
+  String latestDateKey;
+
+  _ProductMealFrequency({
+    required this.product,
+    required this.count,
+    required this.latestDateKey,
+  });
 }

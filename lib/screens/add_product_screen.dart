@@ -11,6 +11,7 @@ import '../utils/string_utils.dart';
 import 'add_portion_sheet.dart';
 import 'barcode_scanner_screen.dart';
 import 'create_custom_product_screen.dart';
+import 'diary_screen.dart';
 import 'quick_add_sheet.dart';
 
 enum _ProductFilter {
@@ -107,6 +108,17 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
     _handleSaved(entry);
   }
 
+  Future<void> _openSavedMealPresets() async {
+    final count = await SavedMealPresetsSheet.show(
+      context,
+      targetDate: _targetDate,
+      initialMealType: _mealType,
+    );
+    if (mounted && count != null && count > 0 && widget.returnEntryOnAdd) {
+      Navigator.of(context).pop();
+    }
+  }
+
   Future<void> _toggleFavorite(FoodProduct product) async {
     try {
       await ref.read(productRepositoryProvider).toggleFavorite(product);
@@ -173,8 +185,18 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
         : ref.watch(diaryRepositoryProvider).getEntriesForDateKey(
               DateFormatter.toDateKey(date),
             );
-    final products =
-        _visibleProducts(search, entries, ref.watch(localProductsProvider));
+    final localProducts = ref.watch(localProductsProvider);
+    final products = _visibleProducts(search, entries, localProducts);
+    final rawFrequentProducts = search.query.isEmpty
+        ? ref.watch(frequentProductsForMealProvider(_mealType))
+        : const <FoodProduct>[];
+    final catalogById = {
+      for (final product in localProducts) product.id: product,
+    };
+    final frequentProducts = [
+      for (final product in rawFrequentProducts)
+        catalogById[product.id] ?? product,
+    ];
     final hasSearchText = _searchController.text.isNotEmpty;
 
     return Scaffold(
@@ -258,7 +280,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                       const SizedBox(height: 12),
                       Wrap(
                         spacing: 8,
-                        runSpacing: 4,
+                        runSpacing: 6,
                         children: [
                           FilledButton.icon(
                             onPressed: _quickAdd,
@@ -269,6 +291,11 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                             onPressed: _openCreateCustomProduct,
                             icon: const Icon(Icons.add_rounded),
                             label: const Text('Własny produkt'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _openSavedMealPresets,
+                            icon: const Icon(Icons.bookmarks_outlined),
+                            label: const Text('Moje stałe posiłki'),
                           ),
                         ],
                       ),
@@ -287,6 +314,14 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                   ),
                 ),
               ),
+              if (search.query.isEmpty && frequentProducts.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: _FrequentForMealSection(
+                    mealType: _mealType,
+                    products: frequentProducts,
+                    onSelect: _selectProduct,
+                  ),
+                ),
               SliverToBoxAdapter(
                 child: TabBar(
                   isScrollable: true,
@@ -335,6 +370,109 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _FrequentForMealSection extends StatelessWidget {
+  final MealType mealType;
+  final List<FoodProduct> products;
+  final ValueChanged<FoodProduct> onSelect;
+
+  const _FrequentForMealSection({
+    required this.mealType,
+    required this.products,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.local_fire_department_rounded,
+                size: 16,
+                color: AppColors.caloriesOn(context),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Najczęstsze o tej porze',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Text(
+                mealType.displayName,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: AppColors.textSecondary(context),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 66,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: products.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (context, index) {
+                final product = products[index];
+                return InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => onSelect(product),
+                  child: Container(
+                    width: 158,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest.withOpacity(0.55),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.border(context)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          product.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${product.caloriesPer100g.round()} kcal / ${product.usesPortions ? 'porcja' : '100 g'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: AppColors.caloriesOn(context),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
