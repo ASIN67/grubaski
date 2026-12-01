@@ -183,6 +183,25 @@ class AiMealNotifier extends StateNotifier<AiMealState> {
     }
   }
 
+  /// Suggests meal ideas for remaining daily macros, optionally constrained to fridge ingredients.
+  Future<List<AiMealSuggestion>> suggestMacroFinisher({
+    required int remainingCalories,
+    required double remainingProtein,
+    required double remainingCarbs,
+    required double remainingFat,
+    String? dietaryPreferences,
+    String? fridgeIngredients,
+  }) {
+    return _service.suggestMealsForRemainingMacro(
+      remainingCalories: remainingCalories,
+      remainingProtein: remainingProtein,
+      remainingCarbs: remainingCarbs,
+      remainingFat: remainingFat,
+      dietaryPreferences: dietaryPreferences,
+      fridgeIngredients: fridgeIngredients,
+    );
+  }
+
   /// Saves the current estimation result into the user's diary as a meal entry.
   Future<bool> saveToDiary({
     String? customizedMealName,

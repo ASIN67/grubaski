@@ -222,3 +222,87 @@ class AiMealSuggestion {
         'ingredients': ingredients,
       };
 }
+
+/// Nutrition values extracted from a packaging nutrition label via Gemini Vision OCR.
+class ScannedNutritionLabel {
+  final String? name;
+  final String? brand;
+  final double caloriesPer100g;
+  final double proteinPer100g;
+  final double carbsPer100g;
+  final double fatPer100g;
+  final double? fiberPer100g;
+  final double? servingSizeGrams;
+  final String? servingName;
+
+  const ScannedNutritionLabel({
+    this.name,
+    this.brand,
+    required this.caloriesPer100g,
+    required this.proteinPer100g,
+    required this.carbsPer100g,
+    required this.fatPer100g,
+    this.fiberPer100g,
+    this.servingSizeGrams,
+    this.servingName,
+  });
+
+  static double? _parseNullableDouble(dynamic value) {
+    if (value == null) return null;
+    if (value is num) return value.toDouble();
+    final raw = value.toString().trim().replaceAll(',', '.');
+    if (raw.isEmpty) return null;
+    return double.tryParse(raw);
+  }
+
+  static String? _parseNullableString(dynamic value) {
+    if (value == null) return null;
+    final text = value.toString().trim();
+    return text.isEmpty ? null : text;
+  }
+
+  factory ScannedNutritionLabel.fromJson(Map<String, dynamic> json) {
+    return ScannedNutritionLabel(
+      name: _parseNullableString(json['name'] ?? json['productName']),
+      brand: _parseNullableString(json['brand']),
+      caloriesPer100g: _parseNullableDouble(
+            json['caloriesPer100g'] ?? json['calories'] ?? json['kcal'],
+          ) ??
+          0.0,
+      proteinPer100g: _parseNullableDouble(
+            json['proteinPer100g'] ?? json['protein'] ?? json['proteinGrams'],
+          ) ??
+          0.0,
+      carbsPer100g: _parseNullableDouble(
+            json['carbsPer100g'] ??
+                json['carbs'] ??
+                json['carbohydrates'] ??
+                json['carbsGrams'],
+          ) ??
+          0.0,
+      fatPer100g: _parseNullableDouble(
+            json['fatPer100g'] ?? json['fat'] ?? json['fatGrams'],
+          ) ??
+          0.0,
+      fiberPer100g: _parseNullableDouble(
+        json['fiberPer100g'] ?? json['fiber'],
+      ),
+      servingSizeGrams: _parseNullableDouble(
+        json['servingSizeGrams'] ?? json['servingSize'],
+      ),
+      servingName: _parseNullableString(json['servingName']),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'brand': brand,
+        'caloriesPer100g': caloriesPer100g,
+        'proteinPer100g': proteinPer100g,
+        'carbsPer100g': carbsPer100g,
+        'fatPer100g': fatPer100g,
+        'fiberPer100g': fiberPer100g,
+        'servingSizeGrams': servingSizeGrams,
+        'servingName': servingName,
+      };
+}

@@ -1,19 +1,28 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
+import '../models/ai_meal_models.dart';
 import '../models/food_product.dart';
 import '../repositories/product_repository.dart';
+import '../services/ai_meal_service.dart';
 import '../utils/app_colors.dart';
 
 /// Screen allowing the user to create and save a custom food product.
-/// Supports pre-filled barcodes from barcode scanner.
+/// Supports pre-filled barcodes from barcode scanner and AI nutrition label OCR.
 class CreateCustomProductScreen extends StatefulWidget {
   final String? initialBarcode;
+  final bool autoScanLabel;
+  final AiMealService? aiMealService;
+  final Future<Uint8List?> Function(ImageSource source)? onPickLabelImage;
 
   const CreateCustomProductScreen({
     super.key,
     this.initialBarcode,
+    this.autoScanLabel = false,
+    this.aiMealService,
+    this.onPickLabelImage,
   });
 
   @override
@@ -36,7 +45,9 @@ class _CreateCustomProductScreenState extends State<CreateCustomProductScreen> {
   late final TextEditingController _servingNameController;
 
   bool _isSaving = false;
+  bool _isScanningLabel = false;
   bool _sharePublicly = false;
+  final ImagePicker _imagePicker = ImagePicker();
 
   @override
   void initState() {
@@ -57,6 +68,14 @@ class _CreateCustomProductScreenState extends State<CreateCustomProductScreen> {
     _proteinController.addListener(_onMacroChanged);
     _carbsController.addListener(_onMacroChanged);
     _fatController.addListener(_onMacroChanged);
+
+    if (widget.autoScanLabel) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showScanLabelSourceSheet();
+        }
+      });
+    }
   }
 
   void _onMacroChanged() {
@@ -85,6 +104,171 @@ class _CreateCustomProductScreenState extends State<CreateCustomProductScreen> {
   double _parseNum(String text) {
     if (text.isEmpty) return 0.0;
     return double.tryParse(text.replaceAll(',', '.')) ?? 0.0;
+  }
+
+  String _formatNum(double value, {int maxDecimals = 2}) {
+    final safe = value.isFinite && value >= 0 ? value : 0.0;
+    if ((safe - safe.roundToDouble()).abs() < 0.01) {
+      return safe.round().toString();
+    }
+    return safe
+        .toStringAsFixed(maxDecimals)
+        .replaceAll(RegExp(r'\.?0+$'), '');
+  }
+
+  String _resolveMimeType(String? path, String? explicitMime) {
+    if (explicitMime != null && explicitMime.isNotEmpty) {
+      return explicitMime;
+    }
+    final lower = (path ?? '').toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'image/jpeg';
+  }
+
+  Future<void> _showScanLabelSourceSheet() async {
+    if (_isScanningLabel || _isSaving) return;
+
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Skanuj etykietę AI',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Wybierz źródło zdjęcia tabeli wartości odżywczych (na 100 g).',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const Icon(Icons.camera_alt_rounded,
+                    color: AppColors.primary),
+                title: const Text('Zrób zdjęcie aparatem'),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                onTap: () => Navigator.of(ctx).pop(ImageSource.camera),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library_rounded,
+                    color: AppColors.primary),
+                title: const Text('Wybierz z galerii'),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                onTap: () => Navigator.of(ctx).pop(ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (source == null || !mounted) return;
+    await _scanLabelFromSource(source);
+  }
+
+  Future<void> _scanLabelFromSource(ImageSource source) async {
+    Uint8List? bytes;
+    var mimeType = 'image/jpeg';
+
+    try {
+      if (widget.onPickLabelImage != null) {
+        bytes = await widget.onPickLabelImage!(source);
+      } else {
+        final XFile? file = await _imagePicker.pickImage(
+          source: source,
+          maxWidth: 1600,
+          maxHeight: 1600,
+          imageQuality: 90,
+        );
+        if (file == null) return;
+        mimeType = _resolveMimeType(file.path, file.mimeType);
+        bytes = await file.readAsBytes();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Nie udało się pobrać zdjęcia: $e'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (bytes == null || bytes.isEmpty || !mounted) return;
+
+    setState(() => _isScanningLabel = true);
+
+    try {
+      final service = widget.aiMealService ?? AiMealService();
+      final label = await service.extractNutritionLabelFromImage(
+        imageBytes: bytes,
+        mimeType: mimeType,
+      );
+
+      if (!mounted) return;
+      _applyScannedLabel(label);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Odczytano wartości z etykiety! Sprawdź dane i zapisz produkt.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              e.toString().replaceFirst('Exception: ', ''),
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isScanningLabel = false);
+      }
+    }
+  }
+
+  void _applyScannedLabel(ScannedNutritionLabel label) {
+    if (label.name != null && label.name!.trim().isNotEmpty) {
+      _nameController.text = label.name!.trim();
+    }
+    if (label.brand != null && label.brand!.trim().isNotEmpty) {
+      _brandController.text = label.brand!.trim();
+    }
+    _caloriesController.text = _formatNum(label.caloriesPer100g);
+    _proteinController.text = _formatNum(label.proteinPer100g);
+    _carbsController.text = _formatNum(label.carbsPer100g);
+    _fatController.text = _formatNum(label.fatPer100g);
+    if (label.fiberPer100g != null) {
+      _fiberController.text = _formatNum(label.fiberPer100g!);
+    }
+    if (label.servingSizeGrams != null && label.servingSizeGrams! > 0) {
+      _servingSizeController.text =
+          _formatNum(label.servingSizeGrams!, maxDecimals: 1);
+    }
+    if (label.servingName != null && label.servingName!.trim().isNotEmpty) {
+      _servingNameController.text = label.servingName!.trim();
+    }
   }
 
   Future<void> _saveProduct() async {
@@ -192,13 +376,51 @@ class _CreateCustomProductScreenState extends State<CreateCustomProductScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Podsumowanie w 100 g',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textSecondary(context),
-                      ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Podsumowanie w 100 g',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textSecondary(context),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.tonalIcon(
+                          onPressed: (_isScanningLabel || _isSaving)
+                              ? null
+                              : _showScanLabelSourceSheet,
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                          ),
+                          icon: _isScanningLabel
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2),
+                                )
+                              : const Icon(Icons.document_scanner_rounded,
+                                  size: 16),
+                          label: Text(
+                            _isScanningLabel
+                                ? 'Skanuję...'
+                                : 'Skanuj etykietę AI',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 8),
                     Wrap(

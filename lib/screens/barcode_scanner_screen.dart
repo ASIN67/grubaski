@@ -10,6 +10,8 @@ import '../utils/web_torch_helper.dart';
 import 'add_portion_sheet.dart';
 import 'create_custom_product_screen.dart';
 
+enum _NotFoundAction { cancel, manual, scanAi }
+
 /// Fullscreen barcode scanner using [MobileScanner] with custom viewfinder overlay,
 /// torch toggle, camera switcher, haptic feedback, and automatic lookup against
 /// local Hive and Open Food Facts database.
@@ -198,8 +200,36 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen> {
     }
   }
 
+  Future<void> _openCreateProduct({
+    String? barcode,
+    bool autoScanLabel = false,
+  }) async {
+    final newProduct = await Navigator.of(context).push<FoodProduct>(
+      MaterialPageRoute(
+        builder: (_) => CreateCustomProductScreen(
+          initialBarcode: barcode,
+          autoScanLabel: autoScanLabel,
+        ),
+      ),
+    );
+
+    if (mounted && newProduct != null) {
+      // Open portion sheet for newly created product
+      final entry = await AddPortionSheet.show(
+        context,
+        product: newProduct,
+        initialMealType: widget.mealType,
+        date: widget.date,
+      );
+
+      if (mounted && entry != null) {
+        Navigator.of(context).pop(entry);
+      }
+    }
+  }
+
   Future<void> _showNotFoundDialog(String barcode) async {
-    final result = await showDialog<bool>(
+    final result = await showDialog<_NotFoundAction>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
@@ -212,43 +242,32 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen> {
           ],
         ),
         content: Text(
-          'Nie odnaleziono produktu dla kodu kreskowego:\n\n$barcode\n\nCzy chcesz utworzyć własny produkt z tym kodem?',
+          'Nie odnaleziono produktu dla kodu kreskowego:\n\n$barcode\n\nMożesz zeskanować tabelę wartości odżywczych przez AI lub wpisać dane ręcznie.',
           style: const TextStyle(fontSize: 14),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: () => Navigator.of(ctx).pop(_NotFoundAction.cancel),
             child: const Text('Anuluj'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
+          OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop(_NotFoundAction.manual),
             child: const Text('Utwórz produkt'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(ctx).pop(_NotFoundAction.scanAi),
+            icon: const Icon(Icons.document_scanner_rounded, size: 18),
+            label: const Text('Zeskanuj tabelkę AI'),
           ),
         ],
       ),
     );
 
-    if (result == true && mounted) {
-      final newProduct = await Navigator.of(context).push<FoodProduct>(
-        MaterialPageRoute(
-          builder: (_) => CreateCustomProductScreen(initialBarcode: barcode),
-        ),
-      );
-
-      if (mounted && newProduct != null) {
-        // Open portion sheet for newly created product
-        final entry = await AddPortionSheet.show(
-          context,
-          product: newProduct,
-          initialMealType: widget.mealType,
-          date: widget.date,
-        );
-
-        if (mounted && entry != null) {
-          Navigator.of(context).pop(entry);
-        }
-      }
-    }
+    if (!mounted || result == null || result == _NotFoundAction.cancel) return;
+    await _openCreateProduct(
+      barcode: barcode,
+      autoScanLabel: result == _NotFoundAction.scanAi,
+    );
   }
 
   @override
@@ -350,6 +369,31 @@ class _BarcodeScannerScreenState extends ConsumerState<BarcodeScannerScreen> {
                       color: Colors.white.withOpacity(0.7),
                       fontSize: 12,
                     ),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: _isProcessing
+                        ? null
+                        : () async {
+                            setState(() => _isProcessing = true);
+                            try {
+                              await _openCreateProduct(autoScanLabel: true);
+                            } finally {
+                              if (mounted) {
+                                setState(() => _isProcessing = false);
+                              }
+                            }
+                          },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: BorderSide(color: Colors.white.withOpacity(0.4)),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                    ),
+                    icon: const Icon(Icons.document_scanner_rounded, size: 17),
+                    label: const Text('Zeskanuj tabelkę AI'),
                   ),
                 ],
               ),

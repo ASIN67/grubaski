@@ -116,6 +116,27 @@ class AiMealService {
     'required': ['suggestions']
   };
 
+  static const Map<String, dynamic> _nutritionLabelResponseSchema = {
+    'type': 'OBJECT',
+    'properties': {
+      'name': {'type': 'STRING'},
+      'brand': {'type': 'STRING'},
+      'caloriesPer100g': {'type': 'NUMBER'},
+      'proteinPer100g': {'type': 'NUMBER'},
+      'carbsPer100g': {'type': 'NUMBER'},
+      'fatPer100g': {'type': 'NUMBER'},
+      'fiberPer100g': {'type': 'NUMBER'},
+      'servingSizeGrams': {'type': 'NUMBER'},
+      'servingName': {'type': 'STRING'},
+    },
+    'required': [
+      'caloriesPer100g',
+      'proteinPer100g',
+      'carbsPer100g',
+      'fatPer100g',
+    ]
+  };
+
   final Dio _dio;
   final SupabaseClient? Function() _supabaseClientProvider;
   List<String> _keyPool = [];
@@ -402,14 +423,14 @@ class AiMealService {
     return text.trim();
   }
 
-  AiMealEstimationResult _parseEstimationResponse(dynamic data) {
+  String _extractCandidateText(dynamic data, String emptyMessage) {
     if (data is! Map<String, dynamic>) {
       throw const FormatException('Niepoprawna odpowiedź z serwera Gemini.');
     }
 
     final candidates = data['candidates'] as List<dynamic>?;
     if (candidates == null || candidates.isEmpty) {
-      throw const FormatException('Gemini nie zwróciło żadnych propozycji.');
+      throw FormatException(emptyMessage);
     }
 
     final firstCandidate = candidates.first as Map<String, dynamic>;
@@ -419,7 +440,14 @@ class AiMealService {
       throw const FormatException('Brak treści w odpowiedzi modelu Gemini.');
     }
 
-    final rawText = (parts.first['text'] ?? '').toString();
+    return (parts.first['text'] ?? '').toString();
+  }
+
+  AiMealEstimationResult _parseEstimationResponse(dynamic data) {
+    final rawText = _extractCandidateText(
+      data,
+      'Gemini nie zwróciło żadnych propozycji.',
+    );
     final cleanJson = sanitizeJson(rawText);
 
     try {
@@ -437,6 +465,85 @@ class AiMealService {
       debugPrint('AiMealService JSON parse error: $e\nRaw text:\n$rawText');
       throw const FormatException(
         'Nie udało się poprawnie zinterpretować danych od AI. Spróbuj ponownie lub doprecyzuj opis posiłku.',
+      );
+    }
+  }
+
+  /// Extracts nutrition values per 100g (and optional product details) from a label photo.
+  Future<ScannedNutritionLabel> extractNutritionLabelFromImage({
+    required Uint8List imageBytes,
+    String mimeType = 'image/jpeg',
+  }) async {
+    if (imageBytes.isEmpty) {
+      throw ArgumentError('Zdjęcie etykiety jest puste.');
+    }
+
+    const prompt = '''
+Jesteś precyzyjnym systemem OCR tabel wartości odżywczych na opakowaniach produktów spożywczych w aplikacji Grubasek.
+Przeanalizuj załączone zdjęcie etykiety lub opakowania produktu i odczytaj wartości odżywcze w przeliczeniu na 100 g (lub 100 ml):
+- caloriesPer100g: wartość energetyczna w kcal na 100 g / 100 ml (jeśli widoczne jest tylko kJ, przelicz dzieląc przez 4.184; jeśli tabela podaje tylko wartość na porcję, przelicz proporcjonalnie do 100 g)
+- proteinPer100g: białko w g na 100 g
+- carbsPer100g: węglowodany w g na 100 g
+- fatPer100g: tłuszcz w g na 100 g
+- fiberPer100g: błonnik w g na 100 g (jeśli widoczny na etykiecie)
+- name: nazwa produktu po polsku (jeśli widoczna na opakowaniu, inaczej pomiń lub pusty ciąg)
+- brand: marka/producent (jeśli widoczna na opakowaniu, inaczej pomiń lub pusty ciąg)
+- servingSizeGrams: sugerowana wielkość jednej porcji w gramach/ml (jeśli podana na etykiecie)
+- servingName: opis porcji po polsku, np. "1 opakowanie", "1 batonik", "1 szklanka" (jeśli podany)
+
+Odpowiedz wyłącznie obiektem JSON zgodnym ze schematem.
+''';
+
+    final requestBody = {
+      'contents': [
+        {
+          'parts': [
+            {
+              'inlineData': {
+                'mimeType': mimeType,
+                'data': base64Encode(imageBytes),
+              },
+            },
+            {'text': prompt},
+          ],
+        },
+      ],
+      'generationConfig': {
+        'responseMimeType': 'application/json',
+        'responseSchema': _nutritionLabelResponseSchema,
+        'temperature': 0.1,
+        'maxOutputTokens': 1024,
+      },
+    };
+
+    final responseData = await _postWithCascade(requestBody);
+    final rawText = _extractCandidateText(
+      responseData,
+      'Gemini nie odczytało danych z etykiety.',
+    );
+    return parseScannedNutritionLabelJson(rawText);
+  }
+
+  /// Parses raw JSON (or markdown-wrapped JSON) into [ScannedNutritionLabel].
+  static ScannedNutritionLabel parseScannedNutritionLabelJson(String raw) {
+    final cleanJson = sanitizeJson(raw);
+    try {
+      final decoded = jsonDecode(cleanJson);
+      if (decoded is List && decoded.isNotEmpty && decoded.first is Map) {
+        return ScannedNutritionLabel.fromJson(
+          Map<String, dynamic>.from(decoded.first as Map),
+        );
+      }
+      if (decoded is Map) {
+        return ScannedNutritionLabel.fromJson(
+          Map<String, dynamic>.from(decoded),
+        );
+      }
+      throw FormatException('Nieoczekiwana struktura JSON: $decoded');
+    } catch (e) {
+      debugPrint('AiMealService label parse error: $e\nRaw text:\n$raw');
+      throw const FormatException(
+        'Nie udało się odczytać wartości z etykiety. Zrób wyraźniejsze zdjęcie tabelki odżywczej.',
       );
     }
   }
@@ -478,6 +585,74 @@ class AiMealService {
     return Exception(error.toString());
   }
 
+  /// Builds the prompt for remaining-macro meal suggestions, optionally constrained to fridge ingredients.
+  static String buildMacroFinisherPrompt({
+    required int remainingCalories,
+    required double remainingProtein,
+    required double remainingCarbs,
+    required double remainingFat,
+    String? dietaryPreferences,
+    String? fridgeIngredients,
+  }) {
+    final calTarget = remainingCalories.round();
+    final pTarget = remainingProtein.toStringAsFixed(1);
+    final cTarget = remainingCarbs.toStringAsFixed(1);
+    final fTarget = remainingFat.toStringAsFixed(1);
+    final hasPrefs =
+        dietaryPreferences != null && dietaryPreferences.trim().isNotEmpty;
+    final hasFridge =
+        fridgeIngredients != null && fridgeIngredients.trim().isNotEmpty;
+
+    final buffer = StringBuffer()
+      ..writeln(
+        'Jesteś doświadczonym dietetykiem klinicznym i szefem kuchni w aplikacji Grubasek.',
+      )
+      ..writeln('Użytkownikowi pozostało dzisiaj do spożycia orientacyjnie:')
+      ..writeln('- Kalorie: ~$calTarget kcal')
+      ..writeln('- Białko: ~$pTarget g')
+      ..writeln('- Węglowodany: ~$cTarget g')
+      ..writeln('- Tłuszcze: ~$fTarget g');
+
+    if (hasPrefs) {
+      buffer.writeln(
+        'Preferencje/wykluczenia dietetyczne użytkownika: "${dietaryPreferences.trim()}"',
+      );
+    }
+
+    if (hasFridge) {
+      buffer
+        ..writeln()
+        ..writeln(
+          'TRYB LODÓWKA — DOSTĘPNE SKŁADNIKI UŻYTKOWNIKA: "${fridgeIngredients.trim()}"',
+        )
+        ..writeln(
+          'Komponuj realistyczne posiłki i przepisy GŁÓWNIE z wymienionych wyżej składników (możesz dobrać jedynie podstawowe przyprawy, sól, pieprz, zioła, wodę lub odrobinę tłuszczu do smażenia, jeśli potrzebne), tak aby mieściły się w pozostałym limicie kalorii (~$calTarget kcal) i makroskładników.',
+        );
+    }
+
+    buffer
+      ..writeln()
+      ..writeln(
+        'Zaproponuj DOKŁADNIE 3 RÓŻNE, konkretne, pyszne i realistyczne propozycje posiłków lub przekąsek, które pomagają zbilansować i domknąć ten dzień.',
+      )
+      ..writeln()
+      ..writeln('KRYTYCZNE ZASADY DIETETYCZNE (BEZWZGLĘDNIE PRZESTRZEGAJ):')
+      ..writeln(
+        '1. KAŻDA Z 3 PROPOZYCJI MUSI MIEĆ INNE, UNIKALNE WARTOŚCI ODŻYWCZE! Niedopuszczalne jest, aby wszystkie 3 dania miały takie same liczby.',
+      )
+      ..writeln(
+        '2. ABSOLUTNY ZAKAZ KOPIOWANIA wartości pozostałych użytkownikowi! Nie wpisuj $calTarget kcal ani $pTarget g białka na ślepo do każdego dania.',
+      )
+      ..writeln(
+        '3. Wartości odżywcze każdego posiłku (calories, protein, carbs, fat) MUSZĄ BYĆ RZECZYWISTĄ SUMĄ JEGO SKŁADNIKÓW. Jeśli przepis z podanych składników ma np. 780 kcal, wpisz dokładnie 780 kcal!',
+      )
+      ..writeln(
+        '4. Składniki muszą zawierać dokładne gramatury w tekście (np. ["180g chudego twarogu", "60g płatków owsianych", "15g miodu", "100ml mleka 2%"]).',
+      );
+
+    return buffer.toString();
+  }
+
   /// Generates 3 realistic, delicious meal/snack suggestions to finish the user's remaining macros for the day.
   ///
   /// Mathematical integrity guarantees:
@@ -489,31 +664,18 @@ class AiMealService {
     required double remainingCarbs,
     required double remainingFat,
     String? dietaryPreferences,
+    String? fridgeIngredients,
   }) async {
     _ensureFallbackKey();
 
-    final calTarget = remainingCalories.round();
-    final pTarget = remainingProtein.toStringAsFixed(1);
-    final cTarget = remainingCarbs.toStringAsFixed(1);
-    final fTarget = remainingFat.toStringAsFixed(1);
-
-    final prompt = '''
-Jesteś doświadczonym dietetykiem klinicznym i szefem kuchni w aplikacji Grubasek.
-Użytkownikowi pozostało dzisiaj do spożycia orientacyjnie:
-- Kalorie: ~$calTarget kcal
-- Białko: ~$pTarget g
-- Węglowodany: ~$cTarget g
-- Tłuszcze: ~$fTarget g
-${dietaryPreferences != null && dietaryPreferences.trim().isNotEmpty ? 'Preferencje/wykluczenia dietetyczne użytkownika: "${dietaryPreferences.trim()}"' : ''}
-
-Zaproponuj DOKŁADNIE 3 RÓŻNE, konkretne, pyszne i realistyczne propozycje posiłków lub przekąsek, które pomagają zbilansować i domknąć ten dzień.
-
-KRYTYCZNE ZASADY DIETETYCZNE (BEZWZGLĘDNIE PRZESTRZEGAJ):
-1. KAŻDA Z 3 PROPOZYCJI MUSI MIEĆ INNE, UNIKALNE WARTOŚCI ODŻYWCZE! Niedopuszczalne jest, aby wszystkie 3 dania miały takie same liczby.
-2. ABSOLUTNY ZAKAZ KOPIOWANIA wartości pozostałych użytkownikowi! Nie wpisuj $calTarget kcal ani $pTarget g białka na ślepo do każdego dania.
-3. Wartości odżywcze każdego posiłku (calories, protein, carbs, fat) MUSZĄ BYĆ RZECZYWISTĄ SUMĄ JEGO SKŁADNIKÓW. Jeśli przepis z podanych składników ma np. 780 kcal, wpisz dokładnie 780 kcal!
-4. Składniki muszą zawierać dokładne gramatury w tekście (np. ["180g chudego twarogu", "60g płatków owsianych", "15g miodu", "100ml mleka 2%"]).
-''';
+    final prompt = buildMacroFinisherPrompt(
+      remainingCalories: remainingCalories,
+      remainingProtein: remainingProtein,
+      remainingCarbs: remainingCarbs,
+      remainingFat: remainingFat,
+      dietaryPreferences: dietaryPreferences,
+      fridgeIngredients: fridgeIngredients,
+    );
 
     final requestBody = {
       'contents': [
@@ -536,21 +698,10 @@ KRYTYCZNE ZASADY DIETETYCZNE (BEZWZGLĘDNIE PRZESTRZEGAJ):
   }
 
   List<AiMealSuggestion> _parseSuggestionsResponse(dynamic data) {
-    if (data is! Map<String, dynamic>) {
-      throw const FormatException('Nieprawidłowa odpowiedź z API.');
-    }
-    final candidates = data['candidates'] as List<dynamic>?;
-    if (candidates == null || candidates.isEmpty) {
-      throw const FormatException('Brak propozycji w odpowiedzi modelu Gemini.');
-    }
-    final firstCandidate = candidates.first as Map<String, dynamic>;
-    final content = firstCandidate['content'] as Map<String, dynamic>?;
-    final parts = content?['parts'] as List<dynamic>?;
-    if (parts == null || parts.isEmpty) {
-      throw const FormatException('Pusta treść odpowiedzi z Gemini.');
-    }
-
-    final rawText = (parts.first['text'] ?? '').toString();
+    final rawText = _extractCandidateText(
+      data,
+      'Brak propozycji w odpowiedzi modelu Gemini.',
+    );
     final cleanJson = sanitizeJson(rawText);
 
     try {

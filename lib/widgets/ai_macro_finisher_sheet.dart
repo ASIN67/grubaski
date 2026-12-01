@@ -45,7 +45,17 @@ class AiMacroFinisherSheet extends ConsumerStatefulWidget {
 }
 
 class _AiMacroFinisherSheetState extends ConsumerState<AiMacroFinisherSheet> {
+  static const List<String> _quickFridgeIngredients = [
+    'Jajka',
+    'Kurczak',
+    'Twaróg',
+    'Skyr',
+    'Owsianka',
+    'Banan',
+  ];
+
   final _prefController = TextEditingController();
+  final _fridgeController = TextEditingController();
   bool _isLoading = false;
   String? _errorMessage;
   List<AiMealSuggestion> _suggestions = [];
@@ -53,13 +63,54 @@ class _AiMacroFinisherSheetState extends ConsumerState<AiMacroFinisherSheet> {
   @override
   void initState() {
     super.initState();
+    _fridgeController.addListener(_onFridgeTextChanged);
     _fetchSuggestions();
   }
 
   @override
   void dispose() {
     _prefController.dispose();
+    _fridgeController.removeListener(_onFridgeTextChanged);
+    _fridgeController.dispose();
     super.dispose();
+  }
+
+  void _onFridgeTextChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  List<String> _currentFridgeTokens() {
+    return _fridgeController.text
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+  }
+
+  bool _isIngredientSelected(String ingredient) {
+    final lower = ingredient.toLowerCase();
+    return _currentFridgeTokens().any((t) => t.toLowerCase() == lower);
+  }
+
+  void _toggleQuickIngredient(String ingredient) {
+    final tokens = _currentFridgeTokens();
+    final lower = ingredient.toLowerCase();
+    final existingIndex =
+        tokens.indexWhere((t) => t.toLowerCase() == lower);
+
+    if (existingIndex >= 0) {
+      tokens.removeAt(existingIndex);
+    } else {
+      tokens.add(ingredient);
+    }
+
+    final updated = tokens.join(', ');
+    _fridgeController.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: updated.length),
+    );
   }
 
   Future<void> _fetchSuggestions() async {
@@ -69,9 +120,10 @@ class _AiMacroFinisherSheetState extends ConsumerState<AiMacroFinisherSheet> {
     });
 
     try {
-      final service = ref.read(aiMealServiceProvider);
+      final notifier = ref.read(aiMealProvider.notifier);
       final isLowRemaining = widget.remainingCalories <= 50;
-      final results = await service.suggestMealsForRemainingMacro(
+      final fridgeText = _fridgeController.text.trim();
+      final results = await notifier.suggestMacroFinisher(
         remainingCalories: isLowRemaining ? 200 : widget.remainingCalories,
         remainingProtein: isLowRemaining
             ? 15.0
@@ -85,6 +137,7 @@ class _AiMacroFinisherSheetState extends ConsumerState<AiMacroFinisherSheet> {
         dietaryPreferences: _prefController.text.trim().isNotEmpty
             ? _prefController.text.trim()
             : null,
+        fridgeIngredients: fridgeText.isNotEmpty ? fridgeText : null,
       );
 
       if (mounted) {
@@ -212,38 +265,92 @@ class _AiMacroFinisherSheetState extends ConsumerState<AiMacroFinisherSheet> {
               ),
               const Divider(height: 1),
 
-              // Filter/preferences input
+              // Filter/preferences & Fridge Mode inputs
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _prefController,
-                        decoration: InputDecoration(
-                          hintText: 'Np. na słodko, szybkie, z twarogiem...',
-                          prefixIcon: const Icon(Icons.tune_rounded, size: 20),
-                          isDense: true,
-                          filled: true,
-                          fillColor: colorScheme.surfaceContainerHighest.withOpacity(0.3),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide.none,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _prefController,
+                            decoration: InputDecoration(
+                              hintText: 'Np. na słodko, szybkie, bez laktozy...',
+                              prefixIcon: const Icon(Icons.tune_rounded, size: 20),
+                              isDense: true,
+                              filled: true,
+                              fillColor: colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide.none,
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            ),
+                            onSubmitted: (_) => _fetchSuggestions(),
                           ),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                         ),
-                        onSubmitted: (_) => _fetchSuggestions(),
-                      ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.primaryGreen,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          ),
+                          onPressed: _isLoading ? null : _fetchSuggestions,
+                          child: const Text('Szukaj'),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.primaryGreen,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _fridgeController,
+                      decoration: InputDecoration(
+                        labelText: 'Składniki z lodówki (opcjonalnie)',
+                        hintText: 'np. twaróg, banan, płatki owsiane',
+                        prefixIcon: const Icon(Icons.kitchen_rounded, size: 20),
+                        suffixIcon: _fridgeController.text.isNotEmpty
+                            ? IconButton(
+                                tooltip: 'Wyczyść składniki',
+                                icon: const Icon(Icons.clear_rounded, size: 18),
+                                onPressed: () => _fridgeController.clear(),
+                              )
+                            : null,
+                        isDense: true,
+                        filled: true,
+                        fillColor: colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
-                      onPressed: _isLoading ? null : _fetchSuggestions,
-                      child: const Text('Szukaj'),
+                      onSubmitted: (_) => _fetchSuggestions(),
+                    ),
+                    const SizedBox(height: 6),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: _quickFridgeIngredients.map((ingredient) {
+                          final selected = _isIngredientSelected(ingredient);
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: FilterChip(
+                              label: Text(
+                                ingredient,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              selected: selected,
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              selectedColor: AppColors.primaryGreen.withOpacity(0.2),
+                              checkmarkColor: AppColors.primaryGreenDark,
+                              onSelected: (_) => _toggleQuickIngredient(ingredient),
+                            ),
+                          );
+                        }).toList(),
+                      ),
                     ),
                   ],
                 ),
@@ -428,6 +535,7 @@ class _SuggestionCardState extends State<_SuggestionCard> {
                 Expanded(
                   child: DropdownButtonFormField<MealType>(
                     value: _selectedMeal,
+                    isExpanded: true,
                     isDense: true,
                     decoration: InputDecoration(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -435,7 +543,14 @@ class _SuggestionCardState extends State<_SuggestionCard> {
                       isDense: true,
                     ),
                     items: MealType.values.map((m) {
-                      return DropdownMenuItem(value: m, child: Text(m.displayName, style: const TextStyle(fontSize: 13)));
+                      return DropdownMenuItem(
+                        value: m,
+                        child: Text(
+                          m.displayName,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      );
                     }).toList(),
                     onChanged: (val) {
                       if (val != null) setState(() => _selectedMeal = val);

@@ -4,6 +4,7 @@ import '../models/ai_meal_models.dart';
 import '../models/meal_type.dart';
 import '../providers/ai_meal_provider.dart';
 import '../utils/app_colors.dart';
+import '../utils/voice_input_helper.dart';
 
 /// Screen allowing the user to estimate calories and macros via Gemini AI.
 /// Supports text prompt, live camera photo, gallery photo, and photo with notes.
@@ -49,7 +50,10 @@ class _AiMealEstimationScreenState
   final TextEditingController _customCarbsController = TextEditingController();
   final TextEditingController _customFatController = TextEditingController();
 
+  final VoiceInputController _voiceController = VoiceInputController();
   bool _isEditingMacros = false;
+  bool _isDictating = false;
+  String _dictationBaseText = '';
 
   @override
   void initState() {
@@ -63,6 +67,7 @@ class _AiMealEstimationScreenState
 
   @override
   void dispose() {
+    _voiceController.dispose();
     _promptController.dispose();
     _customNameController.dispose();
     _customGramsController.dispose();
@@ -71,6 +76,65 @@ class _AiMealEstimationScreenState
     _customCarbsController.dispose();
     _customFatController.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleVoiceDictation() async {
+    if (_isDictating) {
+      _voiceController.stopListening();
+      setState(() => _isDictating = false);
+      return;
+    }
+
+    if (!isVoiceInputSupported) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Dyktowanie głosowe w przeglądarce nie jest obsługiwane na tym urządzeniu. Możesz też użyć dyktowania na klawiaturze.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    _dictationBaseText = _promptController.text.trimRight();
+    setState(() => _isDictating = true);
+
+    final started = await _voiceController.startListening(
+      locale: 'pl-PL',
+      onResult: (transcript, isFinal) {
+        if (!mounted) return;
+        final combined = _dictationBaseText.isEmpty
+            ? transcript
+            : '$_dictationBaseText $transcript';
+        _promptController.value = TextEditingValue(
+          text: combined,
+          selection: TextSelection.collapsed(offset: combined.length),
+        );
+        if (isFinal) {
+          _dictationBaseText = combined;
+        }
+      },
+      onError: (_) {
+        if (!mounted) return;
+        setState(() => _isDictating = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Nie udało się rozpoznać mowy. Spróbuj ponownie.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      },
+      onDone: () {
+        if (!mounted) return;
+        setState(() => _isDictating = false);
+      },
+    );
+
+    if (!started && mounted) {
+      setState(() => _isDictating = false);
+    }
   }
 
   void _syncControllersWithEstimation(AiMealEstimationResult result) {
@@ -428,6 +492,16 @@ class _AiMealEstimationScreenState
             ? Colors.white.withOpacity(0.03)
             : Colors.black.withOpacity(0.02),
         contentPadding: const EdgeInsets.all(14),
+        suffixIcon: IconButton(
+          tooltip: _isDictating
+              ? 'Zatrzymaj dyktowanie'
+              : 'Dyktuj posiłek głosem',
+          icon: Icon(
+            _isDictating ? Icons.stop_circle_rounded : Icons.mic_rounded,
+            color: _isDictating ? Colors.redAccent : AppColors.primary,
+          ),
+          onPressed: state.isLoading ? null : _toggleVoiceDictation,
+        ),
       ),
     );
   }
