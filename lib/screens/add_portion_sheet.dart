@@ -8,8 +8,9 @@ import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../providers/diary_provider.dart';
 import '../utils/app_colors.dart';
+import '../utils/portion_presets.dart';
 
-/// Configures the amount and destination meal for a new or existing entry.
+/// Configures the amount, unit preset, and destination meal for a new or existing entry.
 class AddPortionSheet extends ConsumerStatefulWidget {
   final FoodProduct product;
   final MealType initialMealType;
@@ -58,6 +59,9 @@ class _AddPortionSheetState extends ConsumerState<AddPortionSheet> {
 
   late MealType _selectedMealType;
   late TextEditingController _quantityController;
+  late List<PortionPreset> _presets;
+  late PortionPreset _selectedPreset;
+  late bool _isLiquid;
   late double _maximumQuantity;
   late double? _quantity;
   bool _isSubmitting = false;
@@ -65,18 +69,23 @@ class _AddPortionSheetState extends ConsumerState<AddPortionSheet> {
 
   bool get _isEditing => widget.entryId != null;
   bool get _usesPortions => widget.product.usesPortions;
-  double get _unitsPerQuantity => _usesPortions ? 100 : 1;
+  bool get _isPresetMode => _usesPortions || !_selectedPreset.isDirectUnit;
+  String get _directUnitSuffix => _isLiquid ? 'ml' : 'g';
 
   @override
   void initState() {
     super.initState();
     _selectedMealType = widget.initialMealType;
-    final servingSize = widget.product.servingSizeGrams;
-    final initialUnits = widget.initialGrams ??
-        (servingSize.isFinite && servingSize > 0 ? servingSize : 100.0);
-    final initialQuantity = initialUnits / _unitsPerQuantity;
-    _quantity = initialQuantity;
-    _maximumQuantity = math.max(2000 / _unitsPerQuantity, initialQuantity);
+    _presets = buildPortionPresetsForProduct(widget.product);
+    _isLiquid = !_usesPortions && isBeverageOrLiquidProduct(widget.product);
+    final resolved = resolveInitialPortionSelection(
+      widget.product,
+      _presets,
+      initialGrams: widget.initialGrams,
+    );
+    _selectedPreset = resolved.preset;
+    _quantity = resolved.quantity;
+    _maximumQuantity = _computeMaxQuantity();
     _quantityController =
         TextEditingController(text: _quantityFormat.format(_quantity));
   }
@@ -87,11 +96,55 @@ class _AddPortionSheetState extends ConsumerState<AddPortionSheet> {
     super.dispose();
   }
 
+  double _computeMaxQuantity() {
+    final maxTotalGrams = math.max(5000.0, widget.initialGrams ?? 0.0);
+    return maxTotalGrams / _selectedPreset.gramsPerUnit;
+  }
+
   void _setQuantity(double value) {
+    final clamped = value.clamp(0.01, _maximumQuantity).toDouble();
     setState(() {
-      _quantity = value;
+      _quantity = clamped;
       _quantityError = null;
-      _quantityController.text = _quantityFormat.format(value);
+      _quantityController.text = _quantityFormat.format(clamped);
+    });
+  }
+
+  void _stepQuantity(double delta) {
+    final current = _quantity ?? 1.0;
+    final next = current + delta;
+    final clamped = next <= 0
+        ? (current <= 0.25 ? 0.25 : 0.25)
+        : next.clamp(0.25, _maximumQuantity).toDouble();
+    _setQuantity(clamped);
+  }
+
+  void _selectPreset(PortionPreset preset) {
+    if (_selectedPreset.id == preset.id || _isSubmitting) return;
+
+    final currentUnits = (_quantity != null && _quantity! > 0)
+        ? _quantity! * _selectedPreset.gramsPerUnit
+        : 100.0;
+
+    final double nextQuantity;
+    if (preset.isDirectUnit) {
+      nextQuantity = currentUnits;
+    } else {
+      nextQuantity = cleanPresetMultiplier(
+            currentUnits,
+            preset.gramsPerUnit,
+            maxMultiplier: 20.0,
+          ) ??
+          1.0;
+    }
+
+    setState(() {
+      _selectedPreset = preset;
+      _maximumQuantity = _computeMaxQuantity();
+      final clamped = nextQuantity.clamp(0.01, _maximumQuantity).toDouble();
+      _quantity = clamped;
+      _quantityError = null;
+      _quantityController.text = _quantityFormat.format(clamped);
     });
   }
 
@@ -120,7 +173,7 @@ class _AddPortionSheetState extends ConsumerState<AddPortionSheet> {
 
     try {
       final diary = ref.read(diaryProvider.notifier);
-      final units = quantity * _unitsPerQuantity;
+      final units = quantity * _selectedPreset.gramsPerUnit;
       final entryId = widget.entryId;
       final entry = entryId == null
           ? await diary.addEntry(
@@ -165,8 +218,8 @@ class _AddPortionSheetState extends ConsumerState<AddPortionSheet> {
     final theme = Theme.of(context);
     final brand = widget.product.brand?.trim();
     final quantity = _quantity;
-    final sliderMin = _usesPortions ? 0.25 : 1.0;
-    final sliderMax = _usesPortions ? 5.0 : 500.0;
+    final totalUnits = (quantity ?? 0) * _selectedPreset.gramsPerUnit;
+    final totalCalories = widget.product.caloriesForGrams(totalUnits);
 
     return SafeArea(
       top: false,
@@ -231,62 +284,70 @@ class _AddPortionSheetState extends ConsumerState<AddPortionSheet> {
                       }
                     },
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _quantityController,
-              enabled: !_isSubmitting,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [
-                TextInputFormatter.withFunction((oldValue, newValue) =>
-                    _quantityPattern.hasMatch(newValue.text)
-                        ? newValue
-                        : oldValue),
-              ],
-              decoration: InputDecoration(
-                labelText: _usesPortions ? 'Liczba porcji' : 'Waga porcji',
-                suffixText: _usesPortions ? null : 'g',
-                errorText: _quantityError,
-                errorMaxLines: 2,
-              ),
-              onChanged: _onQuantityChanged,
-            ),
-            Slider(
-              value: (quantity ?? sliderMin).clamp(sliderMin, sliderMax),
-              min: sliderMin,
-              max: sliderMax,
-              divisions: _usesPortions ? 19 : 499,
-              semanticFormatterCallback: (value) =>
-                  '${_quantityFormat.format(value)} ${_usesPortions ? "porcji" : "g"}',
-              onChanged: _isSubmitting ? null : _setQuantity,
-            ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: _usesPortions
-                  ? [
-                      _buildQuickButton(0.5, '½ porcji'),
-                      _buildQuickButton(1, '1 porcja'),
-                      _buildQuickButton(1.5, '1½ porcji'),
-                      _buildQuickButton(2, '2 porcje'),
-                    ]
-                  : [
-                      _buildQuickButton(50, '50 g'),
-                      _buildQuickButton(100, '100 g'),
-                      _buildQuickButton(150, '150 g'),
-                      _buildQuickButton(200, '200 g'),
-                      if (widget.product.servingSizeGrams > 0 &&
-                          widget.product.servingSizeGrams != 100)
-                        _buildQuickButton(
-                          widget.product.servingSizeGrams,
-                          widget.product.servingName ??
-                              '1 porcja (${_quantityFormat.format(widget.product.servingSizeGrams)} g)',
-                        ),
+            if (_presets.length > 1) ...[
+              const SizedBox(height: 16),
+              Text('Rodzaj porcji', style: theme.textTheme.labelLarge),
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (var i = 0; i < _presets.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      ChoiceChip(
+                        avatar: _presets[i].icon != null
+                            ? Icon(_presets[i].icon, size: 16)
+                            : null,
+                        showCheckmark: _presets[i].icon == null,
+                        label: Text(_presets[i].label),
+                        selected: _selectedPreset.id == _presets[i].id,
+                        onSelected: _isSubmitting
+                            ? null
+                            : (_) => _selectPreset(_presets[i]),
+                      ),
                     ],
-            ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
-            _buildNutritionPreview(
-                context, (quantity ?? 0) * _unitsPerQuantity),
+            if (_isPresetMode) ...[
+              _buildPresetQuantityInput(),
+              const SizedBox(height: 12),
+              _buildPresetQuickChips(),
+              const SizedBox(height: 10),
+              Text(
+                _buildEquivalentSubtitle(quantity ?? 0, totalUnits, totalCalories),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: AppColors.textSecondary(context),
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ] else ...[
+              _buildDirectQuantityInput(),
+              Slider(
+                value: (quantity ?? 1.0).clamp(1.0, 500.0),
+                min: 1.0,
+                max: 500.0,
+                divisions: 499,
+                semanticFormatterCallback: (value) =>
+                    '${_quantityFormat.format(value)} $_directUnitSuffix',
+                onChanged: _isSubmitting ? null : _setQuantity,
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final amount in const [50.0, 100.0, 150.0, 200.0, 250.0])
+                    _buildQuickButton(
+                      amount,
+                      '${_quantityFormat.format(amount)} $_directUnitSuffix',
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 16),
+            _buildNutritionPreview(context, totalUnits),
             if (widget.product.isRecipe)
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
@@ -320,6 +381,118 @@ class _AddPortionSheetState extends ConsumerState<AddPortionSheet> {
         ),
       ),
     );
+  }
+
+  Widget _buildPresetQuantityInput() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: IconButton.filledTonal(
+            onPressed: _isSubmitting ? null : () => _stepQuantity(-0.5),
+            tooltip: 'Zmniejsz liczbę porcji',
+            icon: const Icon(Icons.remove_rounded),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: TextField(
+            controller: _quantityController,
+            enabled: !_isSubmitting,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [
+              TextInputFormatter.withFunction((oldValue, newValue) =>
+                  _quantityPattern.hasMatch(newValue.text)
+                      ? newValue
+                      : oldValue),
+            ],
+            decoration: InputDecoration(
+              labelText: 'Liczba porcji',
+              errorText: _quantityError,
+              errorMaxLines: 2,
+            ),
+            onChanged: _onQuantityChanged,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: IconButton.filledTonal(
+            onPressed: _isSubmitting ? null : () => _stepQuantity(0.5),
+            tooltip: 'Zwiększ liczbę porcji',
+            icon: const Icon(Icons.add_rounded),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDirectQuantityInput() {
+    return TextField(
+      controller: _quantityController,
+      enabled: !_isSubmitting,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: [
+        TextInputFormatter.withFunction((oldValue, newValue) =>
+            _quantityPattern.hasMatch(newValue.text) ? newValue : oldValue),
+      ],
+      decoration: InputDecoration(
+        labelText: _isLiquid ? 'Objętość porcji' : 'Waga porcji',
+        suffixText: _directUnitSuffix,
+        errorText: _quantityError,
+        errorMaxLines: 2,
+      ),
+      onChanged: _onQuantityChanged,
+    );
+  }
+
+  Widget _buildPresetQuickChips() {
+    if (_usesPortions) {
+      return Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          _buildQuickButton(0.5, '½ porcji'),
+          _buildQuickButton(1, '1 porcja'),
+          _buildQuickButton(1.5, '1½ porcji'),
+          _buildQuickButton(2, '2 porcje'),
+          _buildQuickButton(3, '3 porcje'),
+        ],
+      );
+    }
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        _buildQuickButton(0.5, '0.5×'),
+        _buildQuickButton(1, '1×'),
+        _buildQuickButton(1.5, '1.5×'),
+        _buildQuickButton(2, '2×'),
+        _buildQuickButton(3, '3×'),
+      ],
+    );
+  }
+
+  String _buildEquivalentSubtitle(
+    double quantity,
+    double totalUnits,
+    double totalCalories,
+  ) {
+    final kcalText = '${totalCalories.toStringAsFixed(0)} kcal';
+    if (_usesPortions) {
+      if (widget.product.isRecipe) {
+        final recipeWeight = widget.product.recipeIngredients.fold<double>(
+              0,
+              (sum, ingredient) => sum + ingredient.grams,
+            ) *
+            quantity;
+        return 'Łącznie: ${_quantityFormat.format(recipeWeight)} g • $kcalText';
+      }
+      return 'Łącznie: ${_quantityFormat.format(quantity)} porcji • $kcalText';
+    }
+    return 'Łącznie: ${_quantityFormat.format(totalUnits)} $_directUnitSuffix • $kcalText';
   }
 
   Widget _buildQuickButton(double quantity, String label) {
