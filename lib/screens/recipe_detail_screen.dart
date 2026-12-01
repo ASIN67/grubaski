@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/meal_type.dart';
 import '../models/recipe_model.dart';
+import '../providers/planning_provider.dart';
 import '../providers/recipe_provider.dart';
 import '../utils/app_colors.dart';
 import '../utils/recipe_amount_formatter.dart';
+import 'planning_hub_sheet.dart';
 
 class RecipeDetailScreen extends ConsumerStatefulWidget {
   final CommunityRecipe recipe;
@@ -72,7 +74,7 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '${widget.recipe.title} • $_servingsCount porcja ($totalKcal kcal, B: ${totalP}g, W: ${totalC}g, T: ${totalF}g)',
+                    '${widget.recipe.title} • $_servingsCount ${formatServingsLabel(_servingsCount)} ($totalKcal kcal, B: ${totalP}g, W: ${totalC}g, T: ${totalF}g)',
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -132,7 +134,7 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
                             SnackBar(
                               backgroundColor: AppColors.primaryGreenDark,
                               content: Text(
-                                'Dodano „${widget.recipe.title}” ($_servingsCount porcji) do: ${currentMeal.displayName}!',
+                                'Dodano „${widget.recipe.title}” (${formatServingsGenitive(_servingsCount)}) do: ${currentMeal.displayName}!',
                               ),
                               behavior: SnackBarBehavior.floating,
                             ),
@@ -297,7 +299,7 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
                               IconButton(
                                 icon: const Icon(Icons.add, size: 18),
                                 visualDensity: VisualDensity.compact,
-                                onPressed: _servingsCount < 10
+                                onPressed: _servingsCount < 6
                                     ? () => setState(() => _servingsCount++)
                                     : null,
                               ),
@@ -305,6 +307,38 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
                           ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: List.generate(6, (index) {
+                        final target = index + 1;
+                        final isSelected = _servingsCount == target;
+                        return Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.only(right: index < 5 ? 6 : 0),
+                            child: ChoiceChip(
+                              label: Text(
+                                '$target',
+                                style: TextStyle(
+                                  fontWeight: isSelected
+                                      ? FontWeight.bold
+                                      : FontWeight.w500,
+                                  color: isSelected
+                                      ? AppColors.primaryGreenDark
+                                      : null,
+                                ),
+                              ),
+                              selected: isSelected,
+                              showCheckmark: false,
+                              selectedColor: AppColors.primaryGreen.withOpacity(0.2),
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) =>
+                                  setState(() => _servingsCount = target),
+                            ),
+                          ),
+                        );
+                      }),
                     ),
                     const SizedBox(height: 16),
                     Row(
@@ -324,7 +358,7 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
 
             // Ingredients
             Text(
-              'Składniki (${r.ingredients.length})',
+              'Składniki (${r.ingredients.length}) • dla ${formatServingsGenitive(_servingsCount)}',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w800,
               ),
@@ -386,7 +420,80 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
                 },
               ),
             ),
-            const SizedBox(height: 28),
+            const SizedBox(height: 14),
+
+            // Shopping List & Meal Planner actions
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primaryGreenDark,
+                    side: BorderSide(
+                      color: AppColors.primaryGreen.withOpacity(0.5),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.add_shopping_cart_rounded, size: 18),
+                  label: const Text('Dodaj składniki do listy zakupów'),
+                  onPressed: () async {
+                    await ref
+                        .read(shoppingListProvider.notifier)
+                        .addFromRecipe(
+                          r,
+                          servingsMultiplier: _servingsCount,
+                        );
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        backgroundColor: AppColors.primaryGreenDark,
+                        behavior: SnackBarBehavior.floating,
+                        content: Text(
+                          'Dodano składniki „${r.title}” (${formatServingsGenitive(_servingsCount)}) do listy zakupów.',
+                        ),
+                        action: SnackBarAction(
+                          label: 'Lista',
+                          textColor: Colors.white,
+                          onPressed: () =>
+                              PlanningHubSheet.show(context, initialTab: 0),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primaryGreenDark,
+                    side: BorderSide(
+                      color: AppColors.primaryGreen.withOpacity(0.5),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.calendar_month_outlined, size: 18),
+                  label: const Text('Zaplanuj na dzień...'),
+                  onPressed: () => PlanningHubSheet.showPlanRecipeModal(
+                    context,
+                    ref,
+                    r,
+                    initialServings: _servingsCount,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
 
             // Step by step preparation instructions
             Text(
@@ -458,7 +565,7 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
                   borderRadius: BorderRadius.circular(16),
                 ),
               ),
-              icon: const Icon(Icons.add_shopping_cart_rounded),
+              icon: const Icon(Icons.restaurant_rounded),
               label: Text(
                 'Dodaj ten posiłek do Dziennika ($kcal kcal)',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),

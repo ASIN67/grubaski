@@ -1,10 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import '../models/meal_type.dart';
 import '../models/recipe_model.dart';
+import '../providers/diary_provider.dart';
+import '../providers/planning_provider.dart';
 import '../providers/recipe_provider.dart';
+import '../providers/user_profile_provider.dart';
+import '../services/hive_service.dart';
 import '../utils/app_colors.dart';
+import '../utils/date_formatter.dart';
 import 'create_community_recipe_screen.dart';
+import 'planning_hub_sheet.dart';
 import 'recipe_detail_screen.dart';
 
 class RecipesScreen extends ConsumerStatefulWidget {
@@ -16,6 +23,9 @@ class RecipesScreen extends ConsumerStatefulWidget {
 
 class _RecipesScreenState extends ConsumerState<RecipesScreen> {
   final _searchController = TextEditingController();
+  bool _filterQuickUnder15Min = false;
+  bool _filterHighProtein = false;
+  bool _filterWithinDailyLimit = false;
 
   final List<String> _categories = [
     'Wszystkie',
@@ -24,6 +34,32 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
     'Kolacja',
     'Przekąska',
   ];
+
+  bool get _hasActiveSmartFilters =>
+      _filterQuickUnder15Min || _filterHighProtein || _filterWithinDailyLimit;
+
+  double? _computeRemainingDailyCalories() {
+    final profile = ref.watch(userProfileProvider);
+    final diaryState = ref.watch(diaryProvider);
+    if (profile == null) return null;
+
+    final todayKey = DateFormatter.toDateKey(DateTime.now());
+    double consumedToday;
+    if (diaryState.dateKey == todayKey) {
+      consumedToday = diaryState.totalCalories;
+    } else if (Hive.isBoxOpen(HiveService.mealEntriesBoxName)) {
+      final todayEntries =
+          ref.read(diaryRepositoryProvider).getEntriesForDateKey(todayKey);
+      consumedToday = todayEntries.fold<double>(
+        0.0,
+        (sum, entry) => sum + entry.calories,
+      );
+    } else {
+      consumedToday = 0.0;
+    }
+
+    return profile.dailyCaloriesGoal - consumedToday;
+  }
 
   @override
   void dispose() {
@@ -115,6 +151,15 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final recipeState = ref.watch(recipeProvider);
+    final uncheckedShoppingCount = ref.watch(uncheckedShoppingCountProvider);
+    final remainingDailyCalories = _computeRemainingDailyCalories();
+    final filteredRecipes = applyRecipeSmartFilters(
+      recipeState.recipes,
+      quickUnder15Min: _filterQuickUnder15Min,
+      highProtein30g: _filterHighProtein,
+      withinDailyLimit: _filterWithinDailyLimit,
+      remainingDailyCalories: remainingDailyCalories,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -123,6 +168,20 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
           style: TextStyle(fontWeight: FontWeight.w800, fontSize: 20),
         ),
         actions: [
+          IconButton(
+            icon: Badge(
+              isLabelVisible: uncheckedShoppingCount > 0,
+              label: Text('$uncheckedShoppingCount'),
+              child: const Icon(Icons.shopping_bag_outlined),
+            ),
+            tooltip: 'Lista zakupów',
+            onPressed: () => PlanningHubSheet.show(context, initialTab: 0),
+          ),
+          IconButton(
+            icon: const Icon(Icons.calendar_month_outlined),
+            tooltip: 'Planer posiłków',
+            onPressed: () => PlanningHubSheet.show(context, initialTab: 1),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Odśwież przepisy',
@@ -206,13 +265,86 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
               },
             ),
           ),
+          const SizedBox(height: 6),
+
+          // Smart Filters Bar
+          SizedBox(
+            height: 40,
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              scrollDirection: Axis.horizontal,
+              children: [
+                FilterChip(
+                  avatar: const Icon(Icons.timer_outlined, size: 16),
+                  label: const Text('Do 15 min'),
+                  selected: _filterQuickUnder15Min,
+                  selectedColor: AppColors.primaryGreen.withOpacity(0.2),
+                  checkmarkColor: AppColors.primaryGreenDark,
+                  labelStyle: TextStyle(
+                    fontSize: 12,
+                    color: _filterQuickUnder15Min
+                        ? AppColors.primaryGreenDark
+                        : null,
+                    fontWeight: _filterQuickUnder15Min
+                        ? FontWeight.bold
+                        : FontWeight.w500,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (val) =>
+                      setState(() => _filterQuickUnder15Min = val),
+                ),
+                const SizedBox(width: 8),
+                FilterChip(
+                  avatar: const Icon(Icons.fitness_center_rounded, size: 16),
+                  label: const Text('> 30g białka'),
+                  selected: _filterHighProtein,
+                  selectedColor: AppColors.primaryGreen.withOpacity(0.2),
+                  checkmarkColor: AppColors.primaryGreenDark,
+                  labelStyle: TextStyle(
+                    fontSize: 12,
+                    color: _filterHighProtein
+                        ? AppColors.primaryGreenDark
+                        : null,
+                    fontWeight:
+                        _filterHighProtein ? FontWeight.bold : FontWeight.w500,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (val) =>
+                      setState(() => _filterHighProtein = val),
+                ),
+                const SizedBox(width: 8),
+                FilterChip(
+                  avatar: const Icon(Icons.local_fire_department_outlined, size: 16),
+                  label: const Text('W limicie dziś'),
+                  tooltip: remainingDailyCalories != null
+                      ? 'Pozostały limit dziś: ${remainingDailyCalories > 0 ? remainingDailyCalories.round() : 0} kcal'
+                      : 'Uzupełnij profil, aby filtrować po limicie kalorii',
+                  selected: _filterWithinDailyLimit,
+                  selectedColor: AppColors.primaryGreen.withOpacity(0.2),
+                  checkmarkColor: AppColors.primaryGreenDark,
+                  labelStyle: TextStyle(
+                    fontSize: 12,
+                    color: _filterWithinDailyLimit
+                        ? AppColors.primaryGreenDark
+                        : null,
+                    fontWeight: _filterWithinDailyLimit
+                        ? FontWeight.bold
+                        : FontWeight.w500,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (val) =>
+                      setState(() => _filterWithinDailyLimit = val),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 8),
 
           // Recipe List
           Expanded(
             child: recipeState.isLoading
                 ? const Center(child: CircularProgressIndicator())
-                : recipeState.recipes.isEmpty
+                : filteredRecipes.isEmpty
                     ? Center(
                         child: Padding(
                           padding: const EdgeInsets.all(32),
@@ -222,15 +354,35 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
                               const Icon(Icons.restaurant_menu_rounded, size: 64, color: Colors.grey),
                               const SizedBox(height: 16),
                               Text(
-                                'Brak przepisów w tej kategorii',
+                                _hasActiveSmartFilters
+                                    ? 'Brak przepisów spełniających wybrane filtry'
+                                    : 'Brak przepisów w tej kategorii',
+                                textAlign: TextAlign.center,
                                 style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
                               ),
                               const SizedBox(height: 8),
-                              const Text(
-                                'Bądź pierwszą osobą, która doda swój fit przepis dla społeczności!',
+                              Text(
+                                _filterWithinDailyLimit &&
+                                        (remainingDailyCalories == null ||
+                                            remainingDailyCalories <= 0)
+                                    ? (remainingDailyCalories == null
+                                        ? 'Uzupełnij profil użytkownika, aby filtrować przepisy po pozostałym limicie kalorii.'
+                                        : 'Twój dzisiejszy limit kalorii został już wykorzystany.')
+                                    : 'Spróbuj zmienić filtry lub dodaj własny fit przepis dla społeczności!',
                                 textAlign: TextAlign.center,
-                                style: TextStyle(color: Colors.grey),
+                                style: const TextStyle(color: Colors.grey),
                               ),
+                              if (_hasActiveSmartFilters) ...[
+                                const SizedBox(height: 12),
+                                OutlinedButton(
+                                  onPressed: () => setState(() {
+                                    _filterQuickUnder15Min = false;
+                                    _filterHighProtein = false;
+                                    _filterWithinDailyLimit = false;
+                                  }),
+                                  child: const Text('Wyczyść filtry'),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -239,9 +391,9 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
                         onRefresh: () => ref.read(recipeProvider.notifier).loadRecipes(),
                         child: ListView.builder(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 80),
-                          itemCount: recipeState.recipes.length,
+                          itemCount: filteredRecipes.length,
                           itemBuilder: (ctx, index) {
-                            final recipe = recipeState.recipes[index];
+                            final recipe = filteredRecipes[index];
                             return _RecipeCard(
                               recipe: recipe,
                               onTap: () {
