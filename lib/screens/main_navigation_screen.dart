@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/meal_type.dart';
 import '../services/app_update_service.dart';
+import '../widgets/floating_chibi_overlay.dart';
 import '../widgets/update_prompt_dialog.dart';
 import 'add_product_screen.dart';
 import 'diary_screen.dart';
@@ -57,15 +58,17 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
-      body: IndexedStack(
-        index: _currentIndex,
-        children: [
-          const DiaryScreen(),
-          const RecipesScreen(),
-          AddProductScreen(initialMealType: MealType.breakfast),
-          const ProgressScreen(),
-          const ProfileScreen(),
-        ],
+      body: FloatingChibiOverlay(
+        child: IndexedStack(
+          index: _currentIndex,
+          children: [
+            const DiaryScreen(),
+            const RecipesScreen(),
+            AddProductScreen(initialMealType: MealType.breakfast),
+            const ProgressScreen(),
+            const ProfileScreen(),
+          ],
+        ),
       ),
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(

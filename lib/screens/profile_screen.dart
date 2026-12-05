@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../models/models.dart';
+import '../data/chibi_catalog.dart';
 import '../providers/auth_provider.dart';
+import '../providers/chibi_provider.dart';
 import '../providers/theme_provider.dart';
 import '../providers/user_profile_provider.dart';
 import '../providers/weight_provider.dart';
@@ -12,8 +14,11 @@ import '../services/csv_export_service.dart';
 import '../services/hive_service.dart';
 import '../utils/app_colors.dart';
 import '../utils/nutrition_calculator.dart';
+import '../widgets/chibi_avatar_sprite.dart';
 import '../widgets/update_prompt_dialog.dart';
 import 'auth/login_screen.dart';
+import 'chibi_chat_sheet.dart';
+import 'chibi_shop_screen.dart';
 import 'onboarding_screen.dart';
 
 /// Screen presenting user biometrics summary, goal configuration modal with live recalculation,
@@ -767,6 +772,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _buildAccountCard(context, authState, isDark),
           const SizedBox(height: 20),
 
+          // 2b. Chibi Companion, Shop & Backup Entry Card
+          _buildChibiCompanionCard(context, isDark),
+          const SizedBox(height: 20),
+
           // 3. Appearance / Theme Mode Switcher Card
           Card(
             elevation: 0,
@@ -1505,6 +1514,114 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         );
       }
     }
+  }
+
+  Widget _buildChibiCompanionCard(BuildContext context, bool isDark) {
+    final chibiState = ref.watch(chibiProvider);
+    final activeChibi = findChibiById(chibiState.activeChibiId);
+
+    return Card(
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+          width: 1,
+        ),
+      ),
+      color: isDark ? AppColors.darkCard : AppColors.lightCard,
+      child: Padding(
+        padding: const EdgeInsets.all(20.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                ChibiAvatarSprite(
+                  chibi: activeChibi,
+                  equippedBySlot: chibiState.equippedBySlot,
+                  size: 52,
+                  animate: false,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Pomocnik Chibi i Sklep',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        '${activeChibi.name} • 🪙 ${chibiState.coins} monet',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: activeChibi.accentColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                'Pływający pomocnik na ekranie',
+                style: TextStyle(fontSize: 14),
+              ),
+              subtitle: const Text(
+                'Widoczny na zakładkach z możliwością przesuwania',
+                style: TextStyle(fontSize: 12),
+              ),
+              value: chibiState.isFloatingVisible,
+              onChanged: (v) async {
+                final notifier = ref.read(chibiProvider.notifier);
+                await notifier.setFloatingVisible(v);
+                if (v) {
+                  await notifier.setCollapsed(false);
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => ChibiChatSheet.show(context),
+                    icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                    label: const Text('Czat AI'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: activeChibi.accentColor,
+                    ),
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const ChibiShopScreen(),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.storefront_rounded, size: 18),
+                    label: const Text('Sklep i dodatki'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildMiniMacro(String label, String value, Color color) {
