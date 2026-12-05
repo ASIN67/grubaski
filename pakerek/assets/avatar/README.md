@@ -1,6 +1,6 @@
 # Model sylwetki Pakerka
 
-Plik `pakerek-athlete.glb` jest samodzielnym modelem glTF 2.0. Po otwarciu postać stoi w pozie A. Scena jest zapisana w metrach, osią pionową jest Y, a przód postaci wskazuje dodatnią oś Z. Szkielet ma 53 stawy. Klip `Squat` trwa 2,4 sekundy i zawiera pełne powtórzenie z powrotem do pozy bazowej.
+Pliki `pakerek-athlete.glb` i `pakerek-athlete-female.glb` są samodzielnymi modelami glTF 2.0. Po otwarciu postać stoi w pozie A. Scena jest zapisana w metrach, osią pionową jest Y, a przód postaci wskazuje dodatnią oś Z. Szkielet ma 53 stawy. Klip `Squat` trwa 2,4 sekundy i zawiera pełne powtórzenie z powrotem do pozy bazowej.
 
 ## Sterowanie kształtem
 
@@ -13,6 +13,33 @@ Wagi kształtów siatki `Athlete` przyjmują wartości od 0 do 1. Zero odpowiada
 | Nogi | `Muscle_Quadriceps`, `Muscle_Calves` |
 | Brzuch | `Fat_Abdomen_Visceral` wysuwa przednią ścianę brzucha. `Fat_Abdomen_Subcutaneous` zwiększa grubość wokół talii. |
 | Klatka, uda, biodra | `Fat_Chest`, `Fat_Thighs`, `Fat_Hips` |
+| Pozostałe strefy | `Fat_BackFlanks`, `Fat_Glutes`, `Fat_Arms`, `Fat_Calves`, `Fat_NeckFace` |
+| Sylwetka | `Weight_Thin`, `Fat_Overall`, `Build_Light`, `Build_Athletic` |
+
+## API
+
+```js
+const model = await PakerekAvatarModel.create(canvas)
+await model.applyBodyParams({
+  gender: 'female', heightCm: 168, bodyFatPct: 23, muscleMassFactor: 0.65,
+  zones: {Muscle_Deltoids: 0.3}, appearance: {outfit: 'assessment', skinHex: '#bd805f'}
+})
+model.setView({angle: 90, tilt: 0, zoom: 1})
+model.setPose(0.5)
+```
+
+`PakerekBodyParams.applyBodyParams(patch, previous)` działa bez DOM i zwraca nowy stan. Pominięte pola zachowują poprzednie wartości. Zmiana wariantu bez podania BF zachowuje względne położenie między punktami odniesienia. Skończone liczby są ograniczane do zakresu. Błędne klucze, typy i kolory powodują TypeError.
+
+| Pole | Zakres i znaczenie |
+|---|---|
+| `gender` | `male` lub `female` |
+| `heightCm` | 140–215 cm, jednolita skala ciała i szkieletu |
+| `bodyFatPct` | minimum / baza / maksimum wynoszą 7 / 19 / 45 dla M i 14 / 27 / 50 dla K |
+| `muscleMassFactor` | 0–1, baza 0,5 |
+| `zones` | 17 stref z tabeli, każda 0–1. Przy wysokim BF wpływ stref maleje. Cztery kształty globalne wylicza `morphWeights`. |
+| `appearance` | `skinHex`, `hairHex`, `browHex`, `eyeHex`, `topHex`, `shortsHex`, `shoesHex` w formacie #RRGGBB. `outfit` przyjmuje `training` lub `assessment`. |
+
+`setPose` przyjmuje głębokość przysiadu 0–1. Po zamknięciu podglądu wywołaj `model.dispose()`. Pobierany GLB zawiera bazową postać z kompletem deformacji. Ustawienia suwaków pozostają w przeglądarce.
 
 Parametry opisują wizualny rozkład objętości. Powiązanie ich z pomiarem składu ciała wymaga osobnej kalibracji.
 

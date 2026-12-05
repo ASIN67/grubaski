@@ -2,7 +2,7 @@
 
 globalThis.PakerekBodyParams = (() => {
   // Artist-defined anchors for a visual model. Values between anchors interpolate continuously.
-  const ranges = Object.freeze({male: [7, 19, 45], female: [14, 27, 50]});
+  const ranges = Object.freeze({male: Object.freeze([7, 19, 45]), female: Object.freeze([14, 27, 50])});
   const muscles = Object.freeze({
     Muscle_Deltoids: 'Barki', Muscle_Pectorals: 'Klatka piersiowa', Muscle_Lats: 'Plecy',
     Muscle_Biceps: 'Bicepsy', Muscle_Triceps: 'Tricepsy', Muscle_Quadriceps: 'Przód ud', Muscle_Calves: 'Łydki',
@@ -22,7 +22,7 @@ globalThis.PakerekBodyParams = (() => {
   }
 
   function defaults(gender = 'male') {
-    if (!Object.hasOwn(ranges, gender)) throw new TypeError('gender');
+    if (typeof gender !== "string" || !Object.hasOwn(ranges, gender)) throw new TypeError('gender');
     return {gender, heightCm: gender === 'male' ? 175 : 165, bodyFatPct: ranges[gender][1],
       muscleMassFactor: .5, zones: Object.fromEntries(zoneNames.map(name => [name, 0])),
       appearance: {...palette, outfit: 'training'}};
@@ -42,6 +42,9 @@ globalThis.PakerekBodyParams = (() => {
     record(patch, 'bodyParams');
     const gender = patch.gender ?? previous?.gender ?? 'male';
     const initial = defaults(gender);
+    for (const key of Object.keys(patch)) {
+      if (!Object.hasOwn(initial, key) || patch[key] === null) throw new TypeError(key);
+    }
     const base = previous ?? initial;
     const [low, middle, high] = ranges[gender];
     const relativeFat = fatCoordinate(base.bodyFatPct, base.gender);

@@ -17,7 +17,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from avatar_gltf import Glb
-from avatar_shapes import anatomical_keys, neighbours
+from avatar_shapes import anatomical_keys, neighbours, refine_surface
 
 
 MH = "https://raw.githubusercontent.com/makehumancommunity/makehuman/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/"
@@ -379,9 +379,9 @@ def squat(glb, names, centers, parents):
     pelvis_local = centers[pelvis] - centers[parents[pelvis]]
     for time in times:
         depth = .5 - .5 * math.cos(2 * math.pi * time / times[-1])
-        shift = np.array([0, -.300 * depth, -.135 * depth])
+        shift = np.array([0, -.280 * depth, -.114 * depth])
         tracks[pelvis, "translation"].append(pelvis_local + shift)
-        angles = {"spine_01": .21 * depth, "spine_02": .10 * depth, "spine_03": .095 * depth,
+        angles = {"spine_01": .16 * depth, "spine_02": .10 * depth, "spine_03": .095 * depth,
                   "neck_01": -.17 * depth, "head": -.13 * depth}
         for side in ("l", "r"):
             hip, knee, ankle = [centers[names.index(n + "_" + side), 1:] for n in ("thigh", "calf", "foot")]
@@ -487,6 +487,7 @@ def build(cache, destination, gender):
         morphs[name] = (displacement, normal_delta)
     surface_points = interpolate(points)
     skinning = fit_joint_weights(surface_points, interpolate(weights), names, centers)
+    morphs = refine_surface(surface_points, np.concatenate(list(groups.values())), morphs)
     glb.mesh("Athlete", surface_points, base_normals, interpolate(obj.uv, ti), skinning, groups, morphs)
     # Variants swap materials on one skinned surface, including in external glTF viewers.
     glb.doc["extensionsUsed"] = ["KHR_materials_variants"]

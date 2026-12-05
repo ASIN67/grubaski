@@ -12,7 +12,7 @@ Lokalny prototyp dziennika treningowego. Otwórz `index.html` w przeglądarce lu
 
 ## Awatar
 
-W zakładce **Postępy → Awatar** można obracać sylwetkę o 360°, zmieniać objętość siedmiu grup mięśni i pięciu obszarów tkanki tłuszczowej oraz obejrzeć przysiad z wybranego kąta. Suwaki sterują wyglądem modelu. Plik do pobrania zawiera szkielet, animację, mapowanie UV, materiały i wszystkie deformacje. [Model GLB](assets/avatar/pakerek-athlete.glb) · [Parametry i źródła modelu](assets/avatar/README.md)
+W zakładce **Postępy → Awatar** można obracać sylwetkę o 360°, zmieniać objętość siedmiu grup mięśni i dziesięciu obszarów tkanki tłuszczowej oraz obejrzeć przysiad z wybranego kąta. Suwaki sterują wyglądem modelu. Plik do pobrania zawiera szkielet, animację, mapowanie UV, materiały i wszystkie deformacje. [Model GLB](assets/avatar/pakerek-athlete.glb) · [Parametry i źródła modelu](assets/avatar/README.md)
 
 ## Rangi
 

@@ -6,8 +6,6 @@ import struct
 from pathlib import Path
 
 import numpy as np
-import pymeshlab
-from scipy.spatial.transform import Rotation, Slerp
 
 
 class Asset:
@@ -55,7 +53,7 @@ def load_body(asset):
     points = np.vstack(positions)
     targets = np.concatenate(morphs, axis=1)
     names = mesh["extras"]["targetNames"]
-    assert len(set(names)) == len(targets) == 12
+    assert len(set(names)) == len(targets) == 21
     assert np.linalg.matrix_rank(targets.reshape(len(names), -1).astype(float)) == len(names)
     assert np.all(np.max(np.linalg.norm(targets, axis=2), axis=1) > .005)
     assert np.allclose(np.vstack(weights).sum(axis=1), 1)
@@ -63,6 +61,7 @@ def load_body(asset):
 
 
 def skin_poses(asset, samples):
+    from scipy.spatial.transform import Rotation, Slerp
     skin = asset.doc["skins"][0]
     nodes = asset.doc["nodes"]
     joint_nodes = skin["joints"]
@@ -107,7 +106,50 @@ def double_area(points, faces):
     return np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
 
 
+def cases(names):
+    muscles = np.array([n.startswith("Muscle_") for n in names], float)
+    fat = np.array([n.startswith("Fat_") and n != "Fat_Overall" for n in names], float)
+    single = dict(zip(names, np.eye(len(names))))
+    thin, heavy, light, strong = (single[n] for n in
+                                  ("Weight_Thin", "Fat_Overall", "Build_Light", "Build_Athletic"))
+    # Match avatar-params.js, including attenuation at maximum adiposity.
+    return {"Neutral": np.zeros(len(names)), "Fat": heavy + .62 * fat,
+            "All": heavy + .62 * fat + .54 * muscles + .75 * strong,
+            "Muscles": muscles + strong, "Thin": thin + light,
+            "LeanStrong": thin + strong + muscles, "HeavyLight": heavy + light + .62 * fat,
+            "AllNeutral": strong + muscles + fat, "AllThin": thin + strong + muscles + fat,
+            "RawAll": np.ones(len(names)), **single}
+
+
+def smoothness(points, faces):
+    """Compare dihedral angles and dimensionless Laplacian curvature on welded edges."""
+    edges = np.sort(faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    order = np.lexsort(edges.T)
+    same = np.all(edges[order[:-1]] == edges[order[1:]], axis=1)
+    left, right = order[:-1][same] // 3, order[1:][same] // 3
+    a, b = faces[:, [0, 1, 2]].ravel(), faces[:, [1, 2, 0]].ravel()
+    def measure(p):
+        tri = p[faces]
+        n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        norm = np.linalg.norm(n, axis=1)
+        assert norm.min() > 1e-14, "degenerate triangle"
+        n /= norm[:, None]
+        angle = np.degrees(np.arccos(np.clip((n[left] * n[right]).sum(1), -1, 1)))
+        edge = p[b] - p[a]
+        edge /= np.linalg.norm(edge, axis=1)[:, None]
+        lap = np.stack([np.bincount(a, v) for v in edge.T], axis=1) / np.bincount(a)[:, None]
+        return angle, np.linalg.norm(lap, axis=1)
+    angle, curvature = measure(points.astype(float))
+    def check(base, label):
+        changed, curve = measure(base.astype(float))
+        jump = (changed - angle).max()
+        bend = (curve - curvature).max()
+        assert jump < 30 and bend < .22, (label, "crease", jump, bend)
+    return check
+
+
 def verify(path):
+    import pymeshlab
     asset = Asset(path)
     for mesh in asset.doc["meshes"]:
         for prim in mesh["primitives"]:
@@ -124,11 +166,11 @@ def verify(path):
     for prefix in ("upperarm", "thigh", "calf"):
         for side in ("l", "r"):
             articulation |= np.linalg.norm(face_centers - centers[prefix + "_" + side], axis=1) < .14
-    muscle = np.array([label.startswith("Muscle_") for label in names])
-    combinations = {"Neutral": np.zeros(len(names)), "All": np.ones(len(names)), "Muscles": muscle, "Fat": ~muscle}
-    combinations.update(zip(names, np.eye(len(names))))
+    combinations = cases(names)
+    smooth = smoothness(points[unique], welded)
     for label, amount in combinations.items():
         base = points + np.einsum("i,ijk->jk", amount, targets)
+        smooth(base[unique], label)
         initial = double_area(base, faces)
         check = articulation & (initial > 2e-8)
         for i, pose in enumerate(poses):
@@ -149,6 +191,8 @@ def verify(path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("asset", nargs="?", type=Path,
-                        default=Path(__file__).resolve().parents[1] / "assets" / "avatar" / "pakerek-athlete.glb")
-    verify(parser.parse_args().asset)
+    parser.add_argument("asset", nargs="*", type=Path)
+    directory = Path(__file__).resolve().parents[1] / "assets" / "avatar"
+    for path in parser.parse_args().asset or [directory / f"pakerek-athlete{s}.glb" for s in ("", "-female")]:
+        print(path.name, flush=True)
+        verify(path)

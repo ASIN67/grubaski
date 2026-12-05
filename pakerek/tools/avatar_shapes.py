@@ -155,3 +155,60 @@ def anatomical_keys(points, triangles, weights, bones, centers, normals, load, g
         keys[name] = group(diffuse(keys[name], graph, 2), fixed)
     return keys, arm, along
 
+
+def refine_surface(points, faces, morphs):
+    """Filter exported displacements in metric space, including both sides of UV seams."""
+    p, first, remap = np.unique(points.astype('f4').astype(float).round(7), axis=0,
+                                return_index=True, return_inverse=True)
+    tri = remap[np.asarray(faces).reshape(-1, 3)]
+    def normals(vertices):
+        a, b, c = vertices[tri].transpose(1, 0, 2)
+        cross = np.cross(b - a, c - a)
+        sums = np.zeros_like(vertices)
+        for corner in tri.T:
+            np.add.at(sums, corner, cross)
+        return sums / np.maximum(np.linalg.norm(sums, axis=1, keepdims=True), 1e-15)
+
+    # Average within small voxels first so dense clothing borders do not pull
+    # the field toward the seam. Compact C2 kernel has zero slope at its edge.
+    cells, cell = np.unique(np.floor(p / .009), axis=0, return_inverse=True)
+    pool = coo_matrix((1 / np.bincount(cell)[cell], (cell, np.arange(len(p)))),
+                      shape=(len(cells), len(p))).tocsr()
+    radius = .094
+    kernel = cKDTree(p).sparse_distance_matrix(cKDTree(pool @ p), radius, output_type='coo_matrix')
+    r = kernel.data / radius
+    kernel.data = (1 - r)**4 * (1 + 4*r)
+    kernel = kernel.tocsr()
+    total = np.asarray(kernel.sum(axis=1))
+    x, y, z = p.T
+    waist = np.exp(-.5 * ((y - 1.04) / .16)**2)
+    ribcage = np.exp(-.5 * ((y - 1.24) / .15)**2 - .5 * (x / .32)**4)
+    blend = (.5 - .5 * np.tanh((y - 1.46) / .042))[:, None]
+    result = {}
+    for name, (delta, original_normal) in morphs.items():
+        d = delta[first].astype(float)
+        filtered = (kernel @ (pool @ d)) / total
+        # Preserve the fine facial field and attachment points.
+        before = normals(p + d)
+        d += .24 * blend * (filtered - d)
+        if name.startswith('Fat_'):
+            # Balance the waist against the ribs. Move both walls of the
+            # axilla together, avoiding a ridge below the pectorals.
+            d[:, 0] *= 1 - .24 * waist
+            d[:, 2] *= 1 - .13 * waist
+            if name == 'Fat_Overall':
+                d[:, 0] += .021 * ribcage * np.tanh(x / .13)
+                d[:, 2] += .11 * ribcage * z
+        if name == "Muscle_Lats":
+            # Keep the anterior axillary fold mobile as the arms lift.
+            fold = np.exp(-.5 * (((abs(x) - .16) / .065)**2 +
+                                 ((y - 1.30) / .085)**2 + ((z - .05) / .062)**2))
+            d *= (1 - .65 * fold[:, None])
+        peak = np.linalg.norm(d, axis=1).max()
+        if peak < .006:
+            d *= .006 / peak
+        d[abs(d) < 1e-7] = 0
+        dn = original_normal[first] + normals(p + d) - before
+        dn[abs(dn) < 1e-6] = 0
+        result[name] = d[remap], dn[remap]
+    return result

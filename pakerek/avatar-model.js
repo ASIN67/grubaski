@@ -160,7 +160,7 @@ globalThis.PakerekAvatarModel = (() => {
     const scene = new E.Scene();
     scene.add(new E.HemisphereLight(0xfffaf3, 0xb9aebe, 1.22));
     const key = new E.DirectionalLight(0xffeee0, 2.15);
-    key.position.set(-2.5, 4.1, 3.4);
+    key.position.set(-2.6, 4.8, 2.9);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
     Object.assign(key.shadow.camera, {left: -1.65, right: 1.65, top: 2.0, bottom: -1.55, near: .5, far: 9});
@@ -171,7 +171,7 @@ globalThis.PakerekAvatarModel = (() => {
     const rim = new E.DirectionalLight(0xe5edff, 1.1);
     rim.position.set(1.7, 2.0, -2.6);
     scene.add(rim);
-    const floor = new E.Mesh(new E.CircleGeometry(2.3, 64), new E.ShadowMaterial({opacity: .32}));
+    const floor = new E.Mesh(new E.CircleGeometry(2.3, 64), new E.ShadowMaterial({opacity: .22}));
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -.018;
     floor.receiveShadow = true;
