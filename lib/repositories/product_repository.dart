@@ -731,6 +731,29 @@ class ProductRepository {
       if (clean.isEmpty) return const [];
 
       final safeClean = sanitizePostgrestPattern(clean);
+      final client = _supabaseService.client;
+      if (client != null && safeClean.isNotEmpty) {
+        try {
+          final rpcResponse = await client.rpc(
+            'search_public_products',
+            params: {'search_query': safeClean, 'max_results': limit},
+          );
+          if (rpcResponse is List) {
+            final rpcList = <FoodProduct>[];
+            for (final row in rpcResponse) {
+              final map = Map<String, dynamic>.from(row as Map);
+              final product = _mapRowToFoodProduct(map);
+              if (!_isPrivateOrAiProduct(product)) {
+                rpcList.add(product);
+              }
+            }
+            return rpcList;
+          }
+        } catch (e) {
+          debugPrint('ProductRepository: RPC search fallback to filter query ($e)');
+        }
+      }
+
       final tokens = tokenizeForSearch(clean);
       final stems = tokens.map(polishStem).toList();
 

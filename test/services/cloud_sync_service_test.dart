@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -649,6 +650,114 @@ void main() {
       );
     });
   });
+
+  group('CloudSyncService - App State, Chunked Upsert & Delta Sync', () {
+    test('syncUserAppState uploads local Chibi/presets/planning and pulls newer remote state',
+        () async {
+      final fakeSupabase = _FakeSupabaseService(userId: 'user-1');
+      final customSync = CloudSyncService(
+        hiveService: hive,
+        supabaseService: fakeSupabase,
+      );
+
+      await hive.settingsBox.put(
+        CloudSyncService.chibiStateKey,
+        jsonEncode({'coins': 320, 'activeChibiId': 'chibi_marin'}),
+      );
+      await hive.settingsBox.put(
+        CloudSyncService.shoppingListKey,
+        jsonEncode([{'id': 's1', 'name': 'Twaróg'}]),
+      );
+      await hive.settingsBox.put(
+        CloudSyncService.userAppStateUpdatedAtKey,
+        '2026-12-05T10:00:00.000Z',
+      );
+
+      final upCounts = await customSync.syncUserAppState('user-1');
+      expect(upCounts.uploaded, equals(1));
+      expect(fakeSupabase.userAppState.rows, hasLength(1));
+      expect(
+        fakeSupabase.userAppState.rows.first['chibi_state']['activeChibiId'],
+        equals('chibi_marin'),
+      );
+
+      // Simulate newer state saved from another device
+      await hive.settingsBox.put(
+        CloudSyncService.lastSyncTimestampKey,
+        '2026-12-05T10:05:00.000Z',
+      );
+      fakeSupabase.userAppState.rows[0] = {
+        'user_id': 'user-1',
+        'chibi_state': {'coins': 999, 'activeChibiId': 'chibi_klara'},
+        'meal_presets': [
+          {'id': 'p1', 'name': 'Śniadanie Mistrzów'}
+        ],
+        'shopping_list': null,
+        'meal_plan': null,
+        'updated_at': '2099-12-05T12:00:00.000Z',
+      };
+
+      final downCounts = await customSync.syncUserAppState('user-1');
+      expect(downCounts.downloaded, equals(1));
+      final updatedChibi = jsonDecode(
+        hive.settingsBox.get(CloudSyncService.chibiStateKey) as String,
+      ) as Map<String, dynamic>;
+      expect(updatedChibi['coins'], equals(999));
+      expect(updatedChibi['activeChibiId'], equals('chibi_klara'));
+      expect(hive.settingsBox.get(CloudSyncService.mealPresetsKey), isNotNull);
+    });
+
+    test('splits large uploads into chunks of 200 and applies delta filter on subsequent syncAll',
+        () async {
+      final fakeSupabase = _FakeSupabaseService(userId: 'user-1');
+      final customSync = CloudSyncService(
+        hiveService: hive,
+        supabaseService: fakeSupabase,
+      );
+
+      // Insert 250 water logs -> must split into 2 upsert calls (200 + 50)
+      final start = DateTime(2026, 1, 1);
+      for (var i = 0; i < 250; i++) {
+        final d = start.add(Duration(days: i));
+        final key =
+            '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+        await hive.waterLogsBox.put(key, DailyWaterLog(dateKey: key, amountMl: 1500));
+      }
+
+      final uploadCounts = await customSync.syncWaterLogs('user-1');
+      expect(uploadCounts.uploaded, equals(250));
+      expect(fakeSupabase.dailyWaterLogs.upsertCount, equals(2));
+
+      // Clear uploaded logs locally and configure delta cutoff
+      await hive.waterLogsBox.clear();
+      fakeSupabase.dailyWaterLogs.rows.clear();
+      fakeSupabase.dailyWaterLogs.rows.addAll([
+        {
+          'user_id': 'user-1',
+          'date_key': '2026-11-01',
+          'amount_ml': 1000,
+          'updated_at': '2026-11-01T10:00:00.000Z',
+        },
+        {
+          'user_id': 'user-1',
+          'date_key': '2026-12-05',
+          'amount_ml': 2500,
+          'updated_at': '2026-12-05T12:00:00.000Z',
+        },
+      ]);
+
+      await hive.settingsBox.put(
+        CloudSyncService.lastSyncTimestampKey,
+        '2026-12-05T11:00:00.000Z',
+      );
+
+      final result = await customSync.syncAll();
+      expect(result.success, isTrue);
+      // Only the 2026-12-05 entry matches the delta filter
+      expect(hive.waterLogsBox.containsKey('2026-12-05'), isTrue);
+      expect(hive.waterLogsBox.containsKey('2026-11-01'), isFalse);
+    });
+  });
 }
 
 class _FakeSupabaseService extends Fake implements SupabaseService {
@@ -659,6 +768,7 @@ class _FakeSupabaseService extends Fake implements SupabaseService {
   final _FakeTable bodyMeasurements = _FakeTable();
   final _FakeTable mealEntries = _FakeTable();
   final _FakeTable publicProducts = _FakeTable();
+  final _FakeTable userAppState = _FakeTable(conflictKey: 'user_id');
 
   _FakeSupabaseService({required this.userId});
 
@@ -667,6 +777,9 @@ class _FakeSupabaseService extends Fake implements SupabaseService {
 
   @override
   String? get currentUserId => userId;
+
+  @override
+  SupabaseClient? get client => _DummySupabaseClient();
 
   @override
   SupabaseQueryBuilder? get userProfilesTable => userProfiles;
@@ -685,7 +798,12 @@ class _FakeSupabaseService extends Fake implements SupabaseService {
 
   @override
   SupabaseQueryBuilder? get publicProductsTable => publicProducts;
+
+  @override
+  SupabaseQueryBuilder? get userAppStateTable => userAppState;
 }
+
+class _DummySupabaseClient extends Fake implements SupabaseClient {}
 
 class _TableState {
   int upsertCount = 0;
@@ -771,6 +889,10 @@ class _FakeTable extends Fake implements SupabaseQueryBuilder {
     for (final entry in filters.inFilters.entries) {
       if (!entry.value.contains(row[entry.key])) return false;
     }
+    for (final entry in filters.gteFilters.entries) {
+      final raw = row[entry.key]?.toString() ?? '';
+      if (raw.compareTo(entry.value.toString()) < 0) return false;
+    }
     return true;
   }
 }
@@ -778,6 +900,7 @@ class _FakeTable extends Fake implements SupabaseQueryBuilder {
 class _FilterSpec {
   final Map<String, Object> eqFilters = {};
   final Map<String, List<dynamic>> inFilters = {};
+  final Map<String, Object> gteFilters = {};
 }
 
 class _FakeFilterBuilder<T> extends Fake implements PostgrestFilterBuilder<T> {
@@ -799,6 +922,12 @@ class _FakeFilterBuilder<T> extends Fake implements PostgrestFilterBuilder<T> {
   @override
   PostgrestFilterBuilder<T> inFilter(String column, List values) {
     _filters.inFilters[column] = List<dynamic>.from(values);
+    return this;
+  }
+
+  @override
+  PostgrestFilterBuilder<T> gte(String column, Object value) {
+    _filters.gteFilters[column] = value;
     return this;
   }
 

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/meal_type.dart';
+import '../providers/auth_provider.dart';
 import '../services/app_update_service.dart';
 import '../widgets/floating_chibi_overlay.dart';
 import '../widgets/update_prompt_dialog.dart';
@@ -34,7 +36,21 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
     _currentIndex = widget.initialIndex;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkForUpdatesQuietly();
+      _syncInBackgroundIfNeeded();
     });
+  }
+
+  void _syncInBackgroundIfNeeded() {
+    if (WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
+      return;
+    }
+    final auth = ref.read(authProvider);
+    if (!auth.isAuthenticated || auth.isSyncing) return;
+    final lastSync = auth.lastSyncTime;
+    if (lastSync == null ||
+        DateTime.now().difference(lastSync) > const Duration(minutes: 5)) {
+      unawaited(ref.read(authProvider.notifier).syncData());
+    }
   }
 
   Future<void> _checkForUpdatesQuietly() async {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -38,11 +39,17 @@ class CloudSyncService {
 
   static const String lastSyncTimestampKey = 'last_cloud_sync_timestamp';
   static const String userProfileUpdatedAtKey = 'user_profile_updated_at';
+  static const String userAppStateUpdatedAtKey = 'user_app_state_updated_at';
   static const String deletedMealEntryIdsKey = 'deleted_meal_entry_ids';
   static const String deletedWeightEntryIdsKey = 'deleted_weight_entry_ids';
   static const String deletedBodyMeasurementIdsKey =
       'deleted_body_measurement_ids';
   static const String userProfileHiveKey = 'current_user_profile';
+  static const String chibiStateKey = 'chibi_companion_state_v1';
+  static const String mealPresetsKey = 'saved_meal_presets_v1';
+  static const String shoppingListKey = 'shopping_list_v1';
+  static const String mealPlanKey = 'meal_plan_v1';
+  static const int upsertChunkSize = 200;
 
   CloudSyncService({
     HiveService? hiveService,
@@ -96,6 +103,7 @@ class CloudSyncService {
     _isSyncing = true;
     var totalUploaded = 0;
     var totalDownloaded = 0;
+    final previousSync = lastSyncTime;
 
     try {
       // 1. Sync User Profile
@@ -104,22 +112,26 @@ class CloudSyncService {
       totalDownloaded += profileCounts.downloaded;
 
       // 2. Sync Daily Water Logs
-      final waterCounts = await syncWaterLogs(userId);
+      final waterCounts =
+          await syncWaterLogs(userId, deltaSince: previousSync);
       totalUploaded += waterCounts.uploaded;
       totalDownloaded += waterCounts.downloaded;
 
       // 3. Sync Weight Entries
-      final weightCounts = await syncWeightEntries(userId);
+      final weightCounts =
+          await syncWeightEntries(userId, deltaSince: previousSync);
       totalUploaded += weightCounts.uploaded;
       totalDownloaded += weightCounts.downloaded;
 
       // 4. Sync Body Measurements
-      final bodyCounts = await syncBodyMeasurements(userId);
+      final bodyCounts =
+          await syncBodyMeasurements(userId, deltaSince: previousSync);
       totalUploaded += bodyCounts.uploaded;
       totalDownloaded += bodyCounts.downloaded;
 
       // 5. Sync Meal Entries
-      final mealCounts = await syncMealEntries(userId);
+      final mealCounts =
+          await syncMealEntries(userId, deltaSince: previousSync);
       totalUploaded += mealCounts.uploaded;
       totalDownloaded += mealCounts.downloaded;
 
@@ -127,6 +139,11 @@ class CloudSyncService {
       final productCounts = await syncCustomProducts(userId);
       totalUploaded += productCounts.uploaded;
       totalDownloaded += productCounts.downloaded;
+
+      // 7. Sync User App State (Chibi, presets, shopping list, meal plan)
+      final appStateCounts = await syncUserAppState(userId);
+      totalUploaded += appStateCounts.uploaded;
+      totalDownloaded += appStateCounts.downloaded;
 
       final now = DateTime.now();
       await _hiveService.settingsBox.put(
@@ -300,10 +317,29 @@ class CloudSyncService {
     await _hiveService.settingsBox.delete(settingsKey);
   }
 
+  Future<void> _upsertChunked(
+    SupabaseQueryBuilder table,
+    List<Map<String, dynamic>> payload, {
+    required String onConflict,
+  }) async {
+    for (var i = 0; i < payload.length; i += upsertChunkSize) {
+      final end = (i + upsertChunkSize < payload.length)
+          ? i + upsertChunkSize
+          : payload.length;
+      await table.upsert(payload.sublist(i, end), onConflict: onConflict);
+    }
+  }
+
+  String _deltaCutoffIso(DateTime since) =>
+      since.toUtc().subtract(const Duration(seconds: 60)).toIso8601String();
+
   // ---------------------------------------------------------------------------
   // 2. WATER LOGS SYNC
   // ---------------------------------------------------------------------------
-  Future<({int uploaded, int downloaded})> syncWaterLogs(String userId) async {
+  Future<({int uploaded, int downloaded})> syncWaterLogs(
+    String userId, {
+    DateTime? deltaSince,
+  }) async {
     final table = _supabaseService.dailyWaterLogsTable;
     if (table == null) return (uploaded: 0, downloaded: 0);
 
@@ -320,12 +356,16 @@ class CloudSyncService {
             'updated_at': DateTime.now().toUtc().toIso8601String(),
           }).toList();
 
-      await table.upsert(payload, onConflict: 'user_id,date_key');
+      await _upsertChunked(table, payload, onConflict: 'user_id,date_key');
       up += localLogs.length;
     }
 
-    // Download remote logs
-    final remoteLogs = await table.select().eq('user_id', userId);
+    // Download remote logs (delta when deltaSince is provided)
+    var remoteQuery = table.select().eq('user_id', userId);
+    if (deltaSince != null) {
+      remoteQuery = remoteQuery.gte('updated_at', _deltaCutoffIso(deltaSince));
+    }
+    final remoteLogs = await remoteQuery;
     for (final row in remoteLogs as List) {
       final map = row as Map<String, dynamic>;
       final dateKey = map['date_key'] as String;
@@ -345,7 +385,9 @@ class CloudSyncService {
   // 3. WEIGHT ENTRIES SYNC
   // ---------------------------------------------------------------------------
   Future<({int uploaded, int downloaded})> syncWeightEntries(
-      String userId) async {
+    String userId, {
+    DateTime? deltaSince,
+  }) async {
     final table = _supabaseService.weightEntriesTable;
     if (table == null) return (uploaded: 0, downloaded: 0);
 
@@ -365,12 +407,16 @@ class CloudSyncService {
             'weight_kg': e.weightKg,
           }).toList();
 
-      await table.upsert(payload, onConflict: 'id');
+      await _upsertChunked(table, payload, onConflict: 'id');
       up += localEntries.length;
     }
 
-    // Download remote weight entries
-    final remoteEntries = await table.select().eq('user_id', userId);
+    // Download remote weight entries (delta when deltaSince is provided)
+    var remoteQuery = table.select().eq('user_id', userId);
+    if (deltaSince != null) {
+      remoteQuery = remoteQuery.gte('created_at', _deltaCutoffIso(deltaSince));
+    }
+    final remoteEntries = await remoteQuery;
     for (final row in remoteEntries as List) {
       final map = row as Map<String, dynamic>;
       final id = map['id'] as String;
@@ -392,7 +438,9 @@ class CloudSyncService {
   // 4. BODY MEASUREMENTS SYNC
   // ---------------------------------------------------------------------------
   Future<({int uploaded, int downloaded})> syncBodyMeasurements(
-      String userId) async {
+    String userId, {
+    DateTime? deltaSince,
+  }) async {
     final table = _supabaseService.bodyMeasurementsTable;
     if (table == null) return (uploaded: 0, downloaded: 0);
 
@@ -427,12 +475,16 @@ class CloudSyncService {
         };
       }).toList();
 
-      await table.upsert(payload, onConflict: 'id');
+      await _upsertChunked(table, payload, onConflict: 'id');
       up += localEntries.length;
     }
 
-    // Download remote measurements
-    final remoteEntries = await table.select().eq('user_id', userId);
+    // Download remote measurements (delta when deltaSince is provided)
+    var remoteQuery = table.select().eq('user_id', userId);
+    if (deltaSince != null) {
+      remoteQuery = remoteQuery.gte('created_at', _deltaCutoffIso(deltaSince));
+    }
+    final remoteEntries = await remoteQuery;
     for (final row in remoteEntries as List) {
       final map = row as Map<String, dynamic>;
       final date = DateTime.parse(map['date'] as String).toLocal();
@@ -458,7 +510,9 @@ class CloudSyncService {
   // 5. MEAL ENTRIES SYNC
   // ---------------------------------------------------------------------------
   Future<({int uploaded, int downloaded})> syncMealEntries(
-      String userId) async {
+    String userId, {
+    DateTime? deltaSince,
+  }) async {
     final table = _supabaseService.mealEntriesTable;
     if (table == null) return (uploaded: 0, downloaded: 0);
 
@@ -481,12 +535,16 @@ class CloudSyncService {
             'updated_at': DateTime.now().toUtc().toIso8601String(),
           }).toList();
 
-      await table.upsert(payload, onConflict: 'id');
+      await _upsertChunked(table, payload, onConflict: 'id');
       up += localEntries.length;
     }
 
-    // Download remote meal entries
-    final remoteEntries = await table.select().eq('user_id', userId);
+    // Download remote meal entries (delta when deltaSince is provided)
+    var remoteQuery = table.select().eq('user_id', userId);
+    if (deltaSince != null) {
+      remoteQuery = remoteQuery.gte('updated_at', _deltaCutoffIso(deltaSince));
+    }
+    final remoteEntries = await remoteQuery;
     for (final row in remoteEntries as List) {
       final map = row as Map<String, dynamic>;
       final id = map['id'] as String;
@@ -551,7 +609,7 @@ class CloudSyncService {
             'updated_at': DateTime.now().toUtc().toIso8601String(),
           }).toList();
 
-      await table.upsert(payload, onConflict: 'id');
+      await _upsertChunked(table, payload, onConflict: 'id');
       up += localCustom.length;
     }
 
@@ -569,6 +627,117 @@ class CloudSyncService {
     }
 
     return (uploaded: up, downloaded: down);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 7. USER APP STATE SYNC (Chibi, presets, shopping list, meal plan)
+  // ---------------------------------------------------------------------------
+  dynamic _decodeJsonSetting(String key) {
+    final raw = _hiveService.settingsBox.get(key);
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        return jsonDecode(raw);
+      } catch (_) {}
+    } else if (raw is Map || raw is List) {
+      return raw;
+    }
+    return null;
+  }
+
+  bool _hasLocalAppState() {
+    return _hiveService.settingsBox.containsKey(chibiStateKey) ||
+        _hiveService.settingsBox.containsKey(mealPresetsKey) ||
+        _hiveService.settingsBox.containsKey(shoppingListKey) ||
+        _hiveService.settingsBox.containsKey(mealPlanKey);
+  }
+
+  bool _shouldPullRemoteAppState(Map<String, dynamic> remoteData) {
+    final remoteUpdatedAt = _parseUtcDateTime(remoteData['updated_at']);
+    final localUpdatedAt = _readUtcTimestamp(userAppStateUpdatedAtKey);
+    final lastSync = lastSyncTime?.toUtc();
+
+    if (lastSync == null) {
+      if (localUpdatedAt == null) return true;
+      if (remoteUpdatedAt != null) {
+        return remoteUpdatedAt.isAfter(localUpdatedAt);
+      }
+      return false;
+    }
+
+    if (remoteUpdatedAt == null) return false;
+
+    final localBaseline =
+        (localUpdatedAt != null && localUpdatedAt.isAfter(lastSync))
+            ? localUpdatedAt
+            : lastSync;
+    return remoteUpdatedAt.isAfter(localBaseline);
+  }
+
+  Future<({int uploaded, int downloaded})> syncUserAppState(
+      String userId) async {
+    final table = _supabaseService.userAppStateTable;
+    if (table == null) return (uploaded: 0, downloaded: 0);
+
+    var up = 0;
+    var down = 0;
+
+    final remoteData =
+        await table.select().eq('user_id', userId).maybeSingle();
+    final hasLocal = _hasLocalAppState();
+
+    if (hasLocal && remoteData != null) {
+      if (_shouldPullRemoteAppState(remoteData)) {
+        await _saveRemoteAppStateLocally(remoteData);
+        down++;
+      } else {
+        await _pushLocalAppState(table, userId);
+        up++;
+      }
+    } else if (hasLocal) {
+      await _pushLocalAppState(table, userId);
+      up++;
+    } else if (remoteData != null) {
+      await _saveRemoteAppStateLocally(remoteData);
+      down++;
+    }
+
+    return (uploaded: up, downloaded: down);
+  }
+
+  Future<void> _saveRemoteAppStateLocally(Map<String, dynamic> remoteData) async {
+    Future<void> writeField(String remoteKey, String hiveKey) async {
+      final val = remoteData[remoteKey];
+      if (val != null) {
+        await _hiveService.settingsBox.put(hiveKey, jsonEncode(val));
+      }
+    }
+
+    await writeField('chibi_state', chibiStateKey);
+    await writeField('meal_presets', mealPresetsKey);
+    await writeField('shopping_list', shoppingListKey);
+    await writeField('meal_plan', mealPlanKey);
+
+    final remoteUpdatedAt = _parseUtcDateTime(remoteData['updated_at']);
+    await _writeUtcTimestamp(
+      userAppStateUpdatedAtKey,
+      remoteUpdatedAt ?? DateTime.now().toUtc(),
+    );
+  }
+
+  Future<void> _pushLocalAppState(
+    SupabaseQueryBuilder table,
+    String userId,
+  ) async {
+    final nowUtc = DateTime.now().toUtc();
+    await table.upsert({
+      'user_id': userId,
+      'chibi_state': _decodeJsonSetting(chibiStateKey),
+      'meal_presets': _decodeJsonSetting(mealPresetsKey),
+      'shopping_list': _decodeJsonSetting(shoppingListKey),
+      'meal_plan': _decodeJsonSetting(mealPlanKey),
+      'updated_at': nowUtc.toIso8601String(),
+    }, onConflict: 'user_id');
+    await _writeUtcTimestamp(userAppStateUpdatedAtKey, nowUtc);
   }
 
   // ---------------------------------------------------------------------------

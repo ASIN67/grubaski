@@ -262,4 +262,7 @@ class SupabaseService {
 
   SupabaseQueryBuilder? get bodyMeasurementsTable =>
       client?.from('body_measurements_entries');
+
+  SupabaseQueryBuilder? get userAppStateTable =>
+      client?.from('user_app_state');
 }

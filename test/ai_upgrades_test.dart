@@ -243,7 +243,9 @@ void main() {
 
       expect(suggestions, hasLength(1));
       expect(suggestions.first.title, 'Owsianka z twarogiem i bananem');
-      final sentText = ((adapter.capturedBodies.single['contents'] as List)
+      final reqBody = (adapter.capturedBodies.single['requestBody'] ??
+          adapter.capturedBodies.single) as Map<String, dynamic>;
+      final sentText = ((reqBody['contents'] as List)
               .first['parts'] as List)
           .first['text'] as String;
       expect(sentText, contains('twaróg, banan, płatki owsianych'.substring(0, 14)));
@@ -403,7 +405,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(adapter.capturedBodies, hasLength(2));
-      final secondPrompt = ((adapter.capturedBodies.last['contents'] as List)
+      final secondBody = (adapter.capturedBodies.last['requestBody'] ??
+          adapter.capturedBodies.last) as Map<String, dynamic>;
+      final secondPrompt = ((secondBody['contents'] as List)
               .first['parts'] as List)
           .first['text'] as String;
       expect(secondPrompt, contains('TRYB LODÓWKA'));

@@ -4,30 +4,17 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/ai_meal_models.dart';
 import '../models/chibi_models.dart';
+import 'supabase_config.dart';
 import 'supabase_service.dart';
 
-/// Service responsible for estimating meal macros and calories via Gemini AI.
-/// Supports text descriptions, image photos (camera / gallery), and photo + text notes.
+/// Service responsible for estimating meal macros, labels, suggestions, and Chibi chat via Gemini AI.
 ///
-/// Features:
-/// 1. Dynamic API Key Pooling from Supabase with round-robin load distribution.
-/// 2. Instant failover across keys on 429 (Rate Limit) with zero sleep delay.
-/// 3. Ultra-fast model cascade prioritizing low-latency Flash-Lite models (~1-2s response).
-/// 4. Strict responseSchema enforcement to guarantee valid, type-safe JSON output.
-/// 5. Robust JSON sanitizer to prevent any syntax / unquoted property parse crashes.
-/// 6. Realistic nutritional math for macro finisher without blind number copying.
+/// By default routes all requests through the Supabase `gemini-proxy` Edge Function
+/// so Gemini API keys never leave the server and per-caller rate limits apply.
 class AiMealService {
-  static const String _defaultEncodedKey =
-      'QVEuQWI4Uk42SXYxTHhlSFQxZjNnLUFmV0JWX2k1X0NKenVtOUk2aUpfSnRoVThyYkswZmc=';
-
-  static String _resolveDefaultKey() {
+  static String _resolveEnvKey() {
     const fromEnv = String.fromEnvironment('GEMINI_API_KEY');
-    if (fromEnv.isNotEmpty) return fromEnv;
-    try {
-      return utf8.decode(base64Decode(_defaultEncodedKey));
-    } catch (_) {
-      return '';
-    }
+    return fromEnv.trim();
   }
 
   // Multi-tier pool of high-capacity Gemini models sorted by response speed and availability
@@ -140,14 +127,17 @@ class AiMealService {
 
   final Dio _dio;
   final SupabaseClient? Function() _supabaseClientProvider;
+  final bool useEdgeProxy;
+  final String? edgeProxyUrl;
   List<String> _keyPool = [];
   int _keyIndex = 0;
-  bool _hasSyncedKeys = false;
-  Future<void>? _syncKeysFuture;
 
   AiMealService({
     Dio? dio,
     SupabaseClient? Function()? supabaseClientProvider,
+    this.useEdgeProxy = true,
+    this.edgeProxyUrl,
+    List<String>? directApiKeys,
   })  : _dio = dio ??
             Dio(
               BaseOptions(
@@ -159,87 +149,43 @@ class AiMealService {
             ),
         _supabaseClientProvider =
             supabaseClientProvider ?? (() => SupabaseService.instance.client) {
-    final def = _resolveDefaultKey();
-    if (def.isNotEmpty) {
-      _keyPool = [def];
-    }
-  }
-
-  /// Whether active Gemini API keys have been successfully synced from Supabase.
-  bool get hasSyncedKeys => _hasSyncedKeys;
-
-  /// Whether a Supabase key sync is currently in progress.
-  bool get isSyncingKeys => _syncKeysFuture != null;
-
-  /// Initializes the service and syncs active API keys from Supabase.
-  Future<void> init() async {
-    await syncKeysFromSupabase();
-  }
-
-  /// Synchronizes active API keys from Supabase table `ai_api_keys`.
-  /// Automatically retains the built-in key as a safe fallback.
-  Future<void> syncKeysFromSupabase() {
-    final inFlight = _syncKeysFuture;
-    if (inFlight != null) return inFlight;
-
-    final future = _performSyncKeysFromSupabase();
-    _syncKeysFuture = future;
-    return future;
-  }
-
-  Future<void> _performSyncKeysFromSupabase() async {
-    try {
-      final client = _supabaseClientProvider();
-      if (client == null) {
-        _ensureFallbackKey();
-        return;
-      }
-
-      final response = await client
-          .from('ai_api_keys')
-          .select('api_key')
-          .eq('is_active', true)
-          .order('created_at', ascending: true);
-
-      final List<dynamic> rows = response as List<dynamic>;
-      final fetchedKeys = rows
-          .map((r) => (r['api_key'] ?? '').toString().trim())
+    if (directApiKeys != null) {
+      _keyPool = directApiKeys
+          .map((k) => k.trim())
           .where((k) => k.isNotEmpty)
           .toList();
-
-      if (fetchedKeys.isNotEmpty) {
-        _keyPool = fetchedKeys;
-        _hasSyncedKeys = true;
-        debugPrint(
-          'AiMealService: Loaded ${_keyPool.length} active Gemini API key(s) from Supabase.',
-        );
-      } else {
-        _ensureFallbackKey();
+    } else if (!useEdgeProxy) {
+      final envKey = _resolveEnvKey();
+      if (envKey.isNotEmpty) {
+        _keyPool = [envKey];
       }
-    } catch (e) {
-      debugPrint('AiMealService: Supabase key sync error ($e). Using default key.');
-      _ensureFallbackKey();
-    } finally {
-      _syncKeysFuture = null;
     }
   }
+
+  /// Edge proxy manages key rotation server-side, so client key sync is a no-op.
+  bool get hasSyncedKeys => useEdgeProxy;
+
+  bool get isSyncingKeys => false;
+
+  Future<void> init() async {}
+
+  Future<void> syncKeysFromSupabase() async {}
 
   void _ensureFallbackKey() {
-    if (_keyPool.isEmpty) {
-      final def = _resolveDefaultKey();
-      if (def.isNotEmpty) {
-        _keyPool = [def];
+    if (_keyPool.isEmpty && !useEdgeProxy) {
+      final envKey = _resolveEnvKey();
+      if (envKey.isNotEmpty) {
+        _keyPool = [envKey];
       }
     }
   }
 
-  /// Returns the currently active Gemini API key.
   String get apiKey {
     _ensureFallbackKey();
-    return _keyPool.isNotEmpty ? _keyPool.first : _resolveDefaultKey();
+    return _keyPool.isNotEmpty ? _keyPool.first : '';
   }
 
-  /// Returns unmodifiable list of current API keys in rotation.
+  /// Returns unmodifiable list of current direct API keys (empty in Edge Proxy mode).
   List<String> get activeKeys => List.unmodifiable(_keyPool);
 
   /// Estimates calorie and macronutrient breakdown from text, image bytes, or both.
@@ -314,17 +260,17 @@ class AiMealService {
     return _parseEstimationResponse(responseData);
   }
 
-  /// Executes a request across candidate models and the active key pool.
-  /// On 429 (Rate Limit / Quota Exceeded), immediately fails over to the next key with 0ms delay.
-  /// On 503 (Overloaded) or timeouts, immediately cascades to the next candidate model.
+  /// Executes the Gemini request via the `gemini-proxy` Supabase Edge Function
+  /// (default) or direct key/model cascade in `useEdgeProxy: false` test/dev mode.
   Future<dynamic> _postWithCascade(Map<String, dynamic> requestBody) async {
-    if (!_hasSyncedKeys) {
-      await syncKeysFromSupabase();
+    if (useEdgeProxy) {
+      return _postViaEdgeProxy(requestBody);
     }
+
     _ensureFallbackKey();
     final availableKeys = _keyPool.where((k) => k.trim().isNotEmpty).toList();
     if (availableKeys.isEmpty) {
-      throw Exception('Brak klucza Gemini API. Skonfiguruj klucz w bazie danych.');
+      throw Exception('Brak klucza Gemini API. Użyj Edge Proxy lub podaj GEMINI_API_KEY.');
     }
 
     dynamic lastError;
@@ -388,6 +334,63 @@ class AiMealService {
     }
 
     throw _formatException(lastError);
+  }
+
+  Future<dynamic> _postViaEdgeProxy(Map<String, dynamic> requestBody) async {
+    final resolvedUrl = (edgeProxyUrl ?? '').trim().isNotEmpty
+        ? edgeProxyUrl!.trim()
+        : (SupabaseConfig.isConfigured
+            ? '${SupabaseConfig.url}/functions/v1/gemini-proxy'
+            : '');
+    if (resolvedUrl.isEmpty) {
+      throw Exception(
+        'Brak konfiguracji backendu AI (Supabase). Sprawdź połączenie lub ustawienia.',
+      );
+    }
+
+    final client = _supabaseClientProvider();
+    String? sessionToken;
+    try {
+      sessionToken = client?.auth.currentSession?.accessToken;
+    } catch (_) {}
+    final authToken =
+        (sessionToken != null && sessionToken.trim().isNotEmpty)
+            ? sessionToken.trim()
+            : SupabaseConfig.anonKey;
+
+    try {
+      final response = await _dio.post(
+        resolvedUrl,
+        data: jsonEncode({
+          'requestBody': requestBody,
+          'models': _candidateModels,
+        }),
+        options: Options(
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': SupabaseConfig.anonKey,
+            'Authorization': 'Bearer $authToken',
+          },
+        ),
+      );
+      if (response.statusCode == 200) {
+        return response.data;
+      }
+      throw DioException(
+        requestOptions: response.requestOptions,
+        response: response,
+        message: 'Błąd proxy AI: status ${response.statusCode}',
+      );
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 429) {
+        throw Exception(
+          'Przekroczono limit zapytań AI. Odczekaj chwilę i spróbuj ponownie.',
+        );
+      }
+      throw _formatException(e);
+    } catch (e) {
+      throw _formatException(e);
+    }
   }
 
   /// Robust JSON extraction: handles markdown code fences, comments, and leading/trailing chatter.

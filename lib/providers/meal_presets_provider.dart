@@ -66,6 +66,10 @@ class MealPresetsNotifier extends StateNotifier<List<SavedMealPreset>> {
     if (box == null) return;
     final payload = jsonEncode([for (final preset in presets) preset.toJson()]);
     await box.put(storageKey, payload);
+    await box.put(
+      'user_app_state_updated_at',
+      DateTime.now().toUtc().toIso8601String(),
+    );
   }
 
   /// Reloads presets from Hive storage.

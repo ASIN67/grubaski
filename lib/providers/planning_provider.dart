@@ -65,6 +65,10 @@ class ShoppingListNotifier extends StateNotifier<List<ShoppingListItem>> {
     try {
       final encoded = jsonEncode(state.map((item) => item.toJson()).toList());
       await box.put(shoppingListStorageKey, encoded);
+      await box.put(
+        'user_app_state_updated_at',
+        DateTime.now().toUtc().toIso8601String(),
+      );
     } catch (e) {
       debugPrint('ShoppingListNotifier: Failed to persist state ($e)');
     }
@@ -248,6 +252,10 @@ class MealPlanNotifier extends StateNotifier<List<PlannedMealEntry>> {
     try {
       final encoded = jsonEncode(state.map((entry) => entry.toJson()).toList());
       await box.put(mealPlanStorageKey, encoded);
+      await box.put(
+        'user_app_state_updated_at',
+        DateTime.now().toUtc().toIso8601String(),
+      );
     } catch (e) {
       debugPrint('MealPlanNotifier: Failed to persist state ($e)');
     }

@@ -171,6 +171,10 @@ class ChibiNotifier extends StateNotifier<ChibiWalletState> {
         storageKey,
         jsonEncode(nextState.toJson()),
       );
+      await HiveService.instance.settingsBox.put(
+        'user_app_state_updated_at',
+        DateTime.now().toUtc().toIso8601String(),
+      );
     } catch (_) {}
   }
 

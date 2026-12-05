@@ -1,9 +1,12 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/supabase_service.dart';
+
+bool _isRunningInWidgetTest() =>
+    WidgetsBinding.instance.runtimeType.toString().contains('Test');
 
 /// Authentication status representation.
 enum AuthStatus {
@@ -190,6 +193,9 @@ class AuthNotifier extends StateNotifier<UserAuthState> {
           email: () => user.email,
           errorMessage: () => null,
         );
+        if (!_isRunningInWidgetTest()) {
+          unawaited(syncData());
+        }
         return true;
       } else {
         state = state.copyWith(
@@ -336,6 +342,9 @@ class AuthNotifier extends StateNotifier<UserAuthState> {
           pendingConfirmationEmail: () => null,
           errorMessage: () => null,
         );
+        if (!_isRunningInWidgetTest()) {
+          unawaited(syncData());
+        }
         return true;
       } else {
         state = state.copyWith(

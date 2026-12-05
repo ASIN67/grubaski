@@ -172,7 +172,7 @@ void main() {
       expect(result.proteinGrams, 32.0);
     });
 
-    test('failover instantly on 429 to succeed with next key or model', () async {
+    test('failover instantly on 429 to succeed with next key or model in direct mode', () async {
       var callCount = 0;
       final dio = Dio();
       dio.httpClientAdapter = _FailoverAdapter(
@@ -187,37 +187,15 @@ void main() {
             );
           }
           // Second call succeeds
-          return ResponseBody.fromString(
-            jsonEncode({
-              'candidates': [
-                {
-                  'content': {
-                    'parts': [
-                      {
-                        'text': jsonEncode({
-                          'mealName': 'Kanapka z twarogiem',
-                          'calories': 250,
-                          'proteinGrams': 18.0,
-                          'carbsGrams': 30.0,
-                          'fatGrams': 5.0,
-                          'estimatedWeightGrams': 150,
-                          'confidence': 'Wysoka',
-                          'adviceOrNotes': 'Lekki i pożywny posiłek.',
-                          'ingredients': []
-                        })
-                      }
-                    ]
-                  }
-                }
-              ]
-            }),
-            200,
-            headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
-          );
+          return _validEstimationResponse('Kanapka z twarogiem');
         },
       );
 
-      final service = AiMealService(dio: dio);
+      final service = AiMealService(
+        dio: dio,
+        useEdgeProxy: false,
+        directApiKeys: const ['direct_key_1', 'direct_key_2'],
+      );
       final result = await service.estimateMeal(textPrompt: 'Kanapka z twarogiem');
       expect(result.mealName, 'Kanapka z twarogiem');
       expect(callCount, greaterThanOrEqualTo(2));
@@ -267,21 +245,20 @@ void main() {
     });
 
     test(
-        'awaits syncKeysFromSupabase before first request when called immediately without init()',
+        'default Edge Proxy mode routes to gemini-proxy with auth headers and exposes zero Gemini keys',
         () async {
-      final requestedUrls = <String>[];
+      RequestOptions? capturedOptions;
       final dio = Dio();
       dio.httpClientAdapter = _FailoverAdapter(
         onFetch: (options) {
-          requestedUrls.add(options.uri.toString());
+          capturedOptions = options;
           return _validEstimationResponse('Jabłko');
         },
       );
 
       final fakeClient = _FakeSupabaseClient(
         onQueryKeys: () async => [
-          {'api_key': 'supa_key_1'},
-          {'api_key': 'supa_key_2'},
+          {'api_key': 'should_not_be_queried'},
         ],
       );
 
@@ -289,21 +266,45 @@ void main() {
         dio: dio,
         supabaseClientProvider: () => fakeClient,
       );
-      expect(service.hasSyncedKeys, isFalse);
+
+      expect(service.useEdgeProxy, isTrue);
+      expect(service.activeKeys, isEmpty);
 
       final result = await service.estimateMeal(textPrompt: 'Jabłko');
 
       expect(result.mealName, 'Jabłko');
-      expect(service.hasSyncedKeys, isTrue);
-      expect(service.activeKeys, equals(['supa_key_1', 'supa_key_2']));
-      expect(fakeClient.queryCount, equals(1));
-      expect(requestedUrls.single, contains('key=supa_key_1'));
+      expect(fakeClient.queryCount, equals(0));
+      expect(capturedOptions, isNotNull);
+      expect(capturedOptions!.uri.toString(), endsWith('/functions/v1/gemini-proxy'));
+      expect(capturedOptions!.uri.queryParameters.containsKey('key'), isFalse);
+      expect(capturedOptions!.headers['apikey'], isNotEmpty);
+      expect(
+        capturedOptions!.headers['authorization'] ??
+            capturedOptions!.headers['Authorization'],
+        startsWith('Bearer '),
+      );
     });
 
-    test(
-        'joins in-flight init() sync instead of racing with fallback key and supports 429 failover across synced keys',
-        () async {
-      final gate = Completer<List<Map<String, dynamic>>>();
+    test('Edge Proxy maps 429 rate-limit response cleanly', () async {
+      final dio = Dio();
+      dio.httpClientAdapter = _FailoverAdapter(
+        onFetch: (_) => ResponseBody.fromString(
+          jsonEncode({'error': 'Przekroczono limit zapytań AI.'}),
+          429,
+          headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+        ),
+      );
+
+      final service = AiMealService(dio: dio, supabaseClientProvider: () => null);
+      expect(
+        () => service.estimateMeal(textPrompt: 'Banan'),
+        throwsA(
+          predicate((e) => e.toString().contains('Przekroczono limit zapytań AI')),
+        ),
+      );
+    });
+
+    test('direct mode supports 429 failover across multiple direct keys', () async {
       final requestedKeys = <String>[];
 
       final dio = Dio();
@@ -322,65 +323,30 @@ void main() {
         },
       );
 
-      final fakeClient = _FakeSupabaseClient(
-        onQueryKeys: () => gate.future,
-      );
-
       final service = AiMealService(
         dio: dio,
-        supabaseClientProvider: () => fakeClient,
+        useEdgeProxy: false,
+        directApiKeys: const ['delayed_key_1', 'delayed_key_2'],
       );
 
-      // Mimic aiMealServiceProvider calling init() without awaiting
-      final initFuture = service.init();
-      // Immediate AI call before init() finishes
-      final estimateFuture = service.estimateMeal(textPrompt: 'Banan');
-
-      expect(requestedKeys, isEmpty);
-
-      gate.complete([
-        {'api_key': 'delayed_key_1'},
-        {'api_key': 'delayed_key_2'},
-      ]);
-
-      final result = await estimateFuture;
-      await initFuture;
+      final result = await service.estimateMeal(textPrompt: 'Banan');
 
       expect(result.mealName, 'Banan');
-      expect(fakeClient.queryCount, equals(1));
-      expect(service.hasSyncedKeys, isTrue);
       expect(requestedKeys, equals(['delayed_key_1', 'delayed_key_2']));
-
-      // Subsequent call does not re-query Supabase
-      await service.estimateMeal(textPrompt: 'Banan');
-      expect(fakeClient.queryCount, equals(1));
     });
 
-    test('handles null Supabase client and sync errors gracefully without throwing',
-        () async {
+    test('handles null Supabase client gracefully in Edge Proxy mode', () async {
       final dio = Dio();
       dio.httpClientAdapter = _FailoverAdapter(
         onFetch: (_) => _validEstimationResponse('Gruszka'),
       );
 
-      final offlineService = AiMealService(
+      final service = AiMealService(
         dio: dio,
         supabaseClientProvider: () => null,
       );
-      final offlineResult = await offlineService.estimateMeal(textPrompt: 'Gruszka');
-      expect(offlineResult.mealName, 'Gruszka');
-      expect(offlineService.hasSyncedKeys, isFalse);
-
-      final failingClient = _FakeSupabaseClient(
-        onQueryKeys: () async => throw Exception('Supabase unreachable'),
-      );
-      final errorService = AiMealService(
-        dio: dio,
-        supabaseClientProvider: () => failingClient,
-      );
-      final errorResult = await errorService.estimateMeal(textPrompt: 'Gruszka');
-      expect(errorResult.mealName, 'Gruszka');
-      expect(errorService.hasSyncedKeys, isFalse);
+      final result = await service.estimateMeal(textPrompt: 'Gruszka');
+      expect(result.mealName, 'Gruszka');
     });
   });
 }
