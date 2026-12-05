@@ -251,7 +251,7 @@ const List<ChibiCompanion> chibiCatalog = [
     name: 'Marin',
     roleTitle: 'Sekretna Trenerka Cosplay Fit',
     category: ChibiCategory.character,
-    assetPath: 'assets/chibi/marin_wink.png',
+    assetPath: 'assets/chibi/marin_wave.png',
     priceCoins: 0,
     accentColorValue: 0xFFE11D48,
     isSecret: true,
@@ -280,7 +280,7 @@ const List<ChibiCompanion> chibiCatalog = [
       'Ale pyszne!! Za takie zachowanie zasługujesz na medal od swojej trenerki 💖',
     ],
     moodAssets: {
-      ChibiMood.normal: 'assets/chibi/marin_wink.png',
+      ChibiMood.normal: 'assets/chibi/marin_wave.png',
       ChibiMood.wink: 'assets/chibi/marin_wink.png',
       ChibiMood.wave: 'assets/chibi/marin_wave.png',
       ChibiMood.walk: 'assets/chibi/marin_walk.png',

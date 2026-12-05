@@ -268,7 +268,6 @@ class _FloatingChibiOverlayState extends ConsumerState<FloatingChibiOverlay>
     final activeChibi = findChibiById(chibiState.activeChibiId);
     final profile = ref.watch(userProfileProvider);
     final diary = ref.watch(diaryProvider);
-    final water = ref.watch(waterProvider);
 
     ChibiMood contextualMood = ChibiMood.normal;
     if (_isDragging) {
@@ -278,13 +277,10 @@ class _FloatingChibiOverlayState extends ConsumerState<FloatingChibiOverlay>
     } else if (profile != null) {
       final target = profile.dailyCaloriesGoal;
       final kcal = diary.totalCalories;
-      final waterRatio =
-          profile.waterGoalMl > 0 ? water.amountMl / profile.waterGoalMl : 1.0;
       final overLimit = profile.goal != WeightGoal.surplus &&
           target > 0 &&
           kcal > target + 250;
-      if (overLimit ||
-          (DateTime.now().hour >= 20 && waterRatio < 0.30)) {
+      if (overLimit) {
         contextualMood = ChibiMood.shocked;
       } else if (target > 0 &&
           kcal >= target * 0.85 &&
