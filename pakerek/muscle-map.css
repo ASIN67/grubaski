@@ -1,0 +1,79 @@
+.muscle-map {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  user-select: none;
+}
+
+.muscle-map-shadow { fill: #07090f; opacity: .46; }
+
+.muscle-map-base {
+  fill: #354052;
+  stroke: #596477;
+  stroke-width: .8;
+  stroke-linejoin: round;
+}
+
+.muscle-map-region {
+  fill: var(--muscle-fill, #2a303c);
+  stroke: #171d29;
+  stroke-width: 1.15;
+  stroke-linejoin: round;
+  transition: fill .24s ease, stroke .18s ease, filter .18s ease;
+}
+
+.muscle-map-region[role="button"] {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.muscle-map-region[role="button"]:hover {
+  stroke: #adb9cd;
+  filter: brightness(1.16);
+}
+
+.muscle-map-region[role="button"]:focus-visible,
+.muscle-map-region[data-muscle-active] {
+  outline: none;
+  stroke: #f7f4ff;
+  stroke-width: 2.15;
+  filter: brightness(1.15) drop-shadow(0 0 3px #d4c2ff85);
+}
+
+.muscle-map-region[data-muscle-glow] {
+  filter: drop-shadow(0 0 3px #ff3b3080);
+}
+
+.muscle-map-contours {
+  fill: none;
+  stroke: #c6d6ef;
+  stroke-width: .7;
+  stroke-linecap: round;
+  opacity: .19;
+  pointer-events: none;
+}
+
+.muscle-map-mini {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: .12rem;
+  width: 3.4rem;
+}
+
+.muscle-map-mini .muscle-map-region { stroke-width: 2.1; }
+.muscle-map-mini .muscle-map-shadow,
+.muscle-map-mini .muscle-map-contours { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .muscle-map-changed { animation: muscle-map-color .31s ease both; }
+  @keyframes muscle-map-color {
+    from { fill: var(--muscle-previous); }
+    to { fill: var(--muscle-fill); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .muscle-map-region { transition: none; }
+}
