@@ -13,18 +13,20 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
-from scipy.sparse import coo_matrix
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from avatar_gltf import Glb
+from avatar_shapes import anatomical_keys, neighbours
 
 
 MH = "https://raw.githubusercontent.com/makehumancommunity/makehuman/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/"
 MP = "https://raw.githubusercontent.com/makehumancommunity/mpfb2/d9648f3257a0b9712281d466245f30d656250154/src/mpfb/data/"
 PACK = "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip"
-BASES = ("african-male-young", "asian-male-young", "caucasian-male-young")
-ATHLETIC = "universal-male-young-maxmuscle-averageweight"
+ETHNIC_BASES = ("african", "asian", "caucasian")
+GENDERS = ("male", "female")
+MACROS = ("averagemuscle-minweight", "averagemuscle-maxweight",
+          "maxmuscle-averageweight", "minmuscle-averageweight")
 
 
 def fetch_sources(cache):
@@ -34,17 +36,23 @@ def fetch_sources(cache):
                "weights.json": MP + "rigs/standard/weights.game_engine.json",
                "eyes.obj": MH + "eyes/low-poly/low-poly.obj",
                "eyes.mhclo": MH + "eyes/low-poly/low-poly.mhclo"}
-    targets = ["macrodetails/" + name for name in (*BASES, ATHLETIC)]
-    targets += ["torso/torso-muscle-pectoral-incr", "torso/torso-muscle-dorsi-incr"]
+    targets = [f"macrodetails/{base}-{sex}-young" for sex in GENDERS for base in ETHNIC_BASES]
+    targets += [f"macrodetails/universal-{sex}-young-{macro}" for sex in GENDERS for macro in MACROS]
+    targets += ["torso/torso-muscle-pectoral-incr", "torso/torso-muscle-dorsi-incr",
+                "head/head-fat-incr", "neck/neck-double-incr", "buttocks/buttocks-volume-incr",
+                "stomach/stomach-tone-decr"]
+    targets += [f"measure/measure-{part}-circ-incr" for part in ("waist", "bust", "hips")]
     targets += [f"armslegs/{side}-{part}-incr" for side in ("l", "r") for part in
-                ("upperarm-muscle", "upperarm-shoulder-muscle", "upperleg-muscle", "lowerleg-muscle", "upperleg-fat")]
+                ("upperarm-muscle", "upperarm-shoulder-muscle", "upperleg-muscle", "lowerleg-muscle",
+                 "upperleg-fat", "lowerleg-fat", "upperarm-fat", "lowerarm-fat")]
     sources.update({t.split("/")[-1] + ".target": MH + "targets/" + t + ".target" for t in targets})
     for name, url in sources.items():
         if not (cache / name).is_file():
             urllib.request.urlretrieve(url, cache / name)
 
     folders = ("hair/short01", "eyebrows/eyebrow001", "clothes/shoes05")
-    needed = ["eyes/materials/brown_eye.png", "skins/young_caucasian_male/young_lightskinned_male_diffuse.png"]
+    needed = ["eyes/materials/grey_eye.png"] + [
+        f"skins/young_caucasian_{sex}/young_lightskinned_{sex}_diffuse.png" for sex in GENDERS]
     for folder in folders:
         stem = folder.split("/")[-1]
         needed.extend(f"{folder}/{stem}.{ext}" for ext in ("obj", "mhclo"))
@@ -172,62 +180,6 @@ def fitted_proxy(path, reference, floor):
     return np.asarray(rows) * .1 - floor, mask
 
 
-def arm_axis(points, shoulder, elbow):
-    mirrored = points.copy()
-    mirrored[:, 0] = np.abs(mirrored[:, 0])
-    axis = elbow - shoulder
-    along = ((mirrored - shoulder) @ axis) / (axis @ axis)
-    radial = mirrored - (shoulder + along[:, None] * axis)
-    radial[:, 0] *= np.sign(points[:, 0])
-    return along, normalized(radial)
-
-
-def shape_keys(points, weights, names, centers, normals, load):
-    x, y, z = points.T
-    side, ax = np.sign(x), abs(x)
-    arm_cols = [i for i, n in enumerate(names) if "arm_" in n or "hand_" in n or n.startswith(("index_", "ring_", "thumb_", "pinky_", "middle_"))]
-    arms = weights[:, arm_cols].sum(axis=1)
-    torso = 1 - sstep(.04, .55, arms)
-    shoulder = centers[names.index("upperarm_l")]
-    elbow = centers[names.index("lowerarm_l")]
-    along, arm_radial = arm_axis(points, shoulder, elbow)
-    mid_arm = sstep(.04, .28, along) * (1 - sstep(.72, .98, along)) * sstep(.08, .68, arms)
-    forward = sstep(-.25, .48, arm_radial[:, 2])
-    backward = 1 - sstep(-.5, .2, arm_radial[:, 2])
-
-    def both(part):
-        return load("l-" + part + "-incr") + load("r-" + part + "-incr")
-
-    def directional(mask, dx, dy, dz):
-        return np.column_stack(np.broadcast_arrays(dx, dy, dz)) * mask[:, None]
-
-    arm_mass = both("upperarm-muscle") + .014 * arm_radial
-    belly = patch(x, y, 0, 1.055, .185, .169) * torso
-    waist = np.maximum(1 - ((y - 1.06) / .171) ** 2, 0) ** 2 * torso * (1 - sstep(.18, .24, ax))
-    radial = normalized(np.column_stack((x, np.zeros(len(x)), z + .004)))
-    chest = patch(ax, y, .085, 1.275, .110, .113) * sstep(-.005, .075, z) * torso
-    hip = np.maximum(1 - ((y - .889) / .139) ** 2, 0) ** 2 * sstep(.045, .15, ax) * torso
-    knee = centers[names.index("calf_l")][1]
-    front_thigh = .12 + .88 * sstep(-.45, .35, normals[:, 2])
-    thigh_limit = sstep(knee + .022, knee + .085, y) * (1 - sstep(.83, .913, y))
-    calf_limit = sstep(.114, .183, y) * (1 - sstep(knee - .060, knee + .004, y))
-    keys = {
-        "Muscle_Deltoids": both("upperarm-shoulder-muscle"),
-        "Muscle_Pectorals": load("torso-muscle-pectoral-incr"),
-        "Muscle_Lats": load("torso-muscle-dorsi-incr"),
-        "Muscle_Biceps": arm_mass * (mid_arm * forward)[:, None],
-        "Muscle_Triceps": arm_mass * (mid_arm * backward)[:, None],
-        "Muscle_Quadriceps": both("upperleg-muscle") * (front_thigh * thigh_limit)[:, None],
-        "Muscle_Calves": both("lowerleg-muscle") * calf_limit[:, None],
-        "Fat_Abdomen_Visceral": directional(belly * sstep(-.01, .068, z), .007 * side, 0, .068),
-        "Fat_Abdomen_Subcutaneous": directional(waist, .037 * radial[:, 0], -.004, .031 * radial[:, 2]),
-        "Fat_Chest": directional(chest, .006 * side, -.016, .030),
-        "Fat_Thighs": both("upperleg-fat") * thigh_limit[:, None],
-        "Fat_Hips": directional(hip, .033 * side, -.003, .023 * radial[:, 2]),
-    }
-    return keys, arms, along
-
-
 def relax_forearms(points, keys, names, centers, weights):
     # Bake a relaxed A-pose into the bind geometry and refit the descendant joint pivots.
     rest = centers.copy()
@@ -284,40 +236,41 @@ def fit_joint_weights(points, source, names, centers):
         weights[i] += region[i] * (mean - weights[i])
 
     # Spread lumbar flexion across the waist even when both abdominal keys are at maximum.
-    lo, mid, hi = (sstep(a, b, y) for a, b in ((.93, 1.095), (1.035, 1.18), (1.11, 1.27)))
+    pelvis_height = centers[names.index("thigh_l"), 1]
+    torso_y = y - pelvis_height
+    lo, mid, hi = (sstep(a, b, torso_y) for a, b in ((-.014, .26), (.075, .35), (.17, .425)))
     lumbar = np.zeros_like(weights)
     for bone, fraction in zip(("pelvis", "spine_01", "spine_02", "spine_03"), (1 - lo, lo - mid, mid - hi, hi)):
         lumbar[:, names.index(bone)] = fraction
-    region = sstep(.975, 1.046, y) * (1 - sstep(1.17, 1.223, y)) * (1 - sstep(.17, .198, abs(x)))
+    region = sstep(.015, .148, torso_y) * (1 - sstep(.29, .385, torso_y)) * (1 - sstep(.172, .215, abs(x)))
     weights += region[:, None] * (lumbar - weights)
     return weights
 
 
-def fabric(points, tri, normals, arms, along):
+def clothing_fields(points, arms, along, centers, names):
     x, y, z = points.T
-    # The sports kit uses a continuous fitted surface. The two sides of a cuff deform together.
-    sleeve = (.49 - along) * .253
-    arm_gate = sstep(.08, .80, arms)
-    sleeve = .14 * (1 - arm_gate) + sleeve * arm_gate
-    neckline = 1.478 - .033 * sstep(.024, .106, z) + .008 * (1 - sstep(-.07, 0, z))
-    hem = .942 + .010 * np.minimum(1, np.abs(x) / .185)
+    shoulder, hip, knee = [centers[names.index(bone + "_l"), 1] for bone in ("upperarm", "thigh", "calf")]
+    sleeve = .14 * (1 - arms) + ((.51 - along) * .25) * arms
+    neckline = shoulder + .092 - .041 * sstep(.020, .114, z)
+    hem = hip + .018 + .01 * np.minimum(1, np.abs(x) / .185)
     shirt = np.minimum.reduce((neckline - y, y - hem, sleeve))
-    shorts = np.minimum.reduce((y - .600, hem + .014 - y, .15 * (1 - 2 * arm_gate)))
-    coverage = sstep(-.007, .01, np.maximum(shirt, shorts))
-    edges = np.vstack((tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]))
-    edges = np.unique(np.sort(edges, axis=1), axis=0)
-    a, b = np.concatenate((edges[:, 0], edges[:, 1])), np.concatenate((edges[:, 1], edges[:, 0]))
-    degree = np.maximum(np.bincount(a, minlength=len(points)), 1)
-    averaging = coo_matrix((1 / degree[a], (a, b)), shape=(len(points), len(points))).tocsr()
-    cloth = points.copy()
+    shorts = np.minimum.reduce((y - (knee + .24 * (hip - knee)), hem + .014 - y, .15 * (1 - 2 * arms)))
+    # The sports bra is a subset of the jersey, with continuous straps, armholes and underband.
+    strap = np.abs(x) / max(centers[names.index("upperarm_l"), 0], .01)
+    bra_top = shoulder + .069 - .111 * np.exp(-(strap / .49) ** 2)
+    bra_width = .97 - .32 * sstep(shoulder - .11, shoulder + .055, y)
+    bra = np.minimum.reduce((y - (hip + .55 * (shoulder - hip)), bra_top - y,
+                             (bra_width - strap) * .18, .10 * (1 - 2 * arms)))
+    return shirt, shorts, bra
+
+
+def settle_lips(points, triangles):
+    graph = neighbours(points, triangles)
+    center = points[513]
+    x, y, z = (points - center).T
+    region = patch(x, y, 0, 0, .041, .023) * sstep(-.032, -.012, z)
     for _ in range(5):
-        cloth += .38 * coverage[:, None] * (averaging @ cloth - cloth)
-    cloth += coverage[:, None] * normals * .004
-    # Settle the inner lip corners of the blended base in the closed, neutral expression.
-    lip_corners = patch(x, y, 0, 1.55, .037, .017) * sstep(.13, .144, z)
-    for _ in range(2):
-        cloth += .56 * lip_corners[:, None] * (averaging @ cloth - cloth)
-    return cloth, shirt, shorts
+        points += .55 * region[:, None] * (graph @ points - points)
 
 
 def clip_polygon(poly, field):
@@ -376,17 +329,30 @@ def split_surface(tri, tex_tri, fields, skin_material):
     return np.array(ids), np.array(tex_ids), np.array(blends), groups
 
 
-def texture(path, size, *, alpha=False, grey=False, softness=0):
+def texture(path, size, *, alpha=False, grey=False):
     with Image.open(path) as source:
         image = source.convert("RGBA" if alpha else "RGB")
         image.thumbnail((size, size), Image.Resampling.LANCZOS)
         if grey:
             image = ImageOps.grayscale(image).convert("RGB")
-        if softness:
-            image = image.filter(ImageFilter.GaussianBlur(softness))
+
         out = io.BytesIO()
-        image.save(out, "PNG" if alpha else "JPEG", quality=89, optimize=True)
+        image.save(out, "PNG" if alpha else "JPEG", quality=93, optimize=True)
         return out.getvalue(), "image/png" if alpha else "image/jpeg"
+
+
+def skin_detail(path):
+    # Tangent-space microrelief from high-frequency albedo only. Broad baked lighting is discarded.
+    with Image.open(path) as source:
+        grey = source.convert("L").resize((1024, 1024), Image.Resampling.LANCZOS)
+    detail = np.asarray(grey, dtype=float) - np.asarray(grey.filter(ImageFilter.GaussianBlur(2.2)), dtype=float)
+    dy, dx = np.gradient(detail)
+    xy = np.clip(np.stack((-dx, dy), axis=-1) / 30, -.48, .48)
+    normal = np.dstack((xy, np.ones(grey.size)))
+    normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
+    stream = io.BytesIO()
+    Image.fromarray(np.uint8(np.round((normal + 1) * 127.5))).save(stream, "PNG", optimize=True)
+    return stream.getvalue(), "image/png"
 
 
 def knit_texture():
@@ -439,33 +405,40 @@ def squat(glb, names, centers, parents):
     glb.animation(times, tracks)
 
 
-def build(cache, destination):
-    fetch_sources(cache)
+def build(cache, destination, gender):
     obj = Obj(cache / "base.obj")
-    load = partial(target, cache, count=len(obj.points))
-    points = obj.points * .1 + sum(load(n) for n in BASES) / len(BASES) + .25 * load(ATHLETIC)
+    raw = partial(target, cache, count=len(obj.points))
+    points = obj.points * .1 + sum(raw(f"{base}-{gender}-young") for base in ETHNIC_BASES) / len(ETHNIC_BASES)
     body_ids = np.array(sorted(obj.members["body"]))
     floor = np.array([0, points[body_ids, 1].min(), 0])
-    points -= floor
-    reference = (points + floor) * 10
+    reference_height = np.ptp(points[body_ids, 1])
+    units = 1.73 / reference_height
+    points = (points - floor) * units
+    # Comfortable stance leaves room for both thighs at the upper end of the weight range.
+    points[:, 0] += .046 * np.tanh(points[:, 0] / .074) * (1 - sstep(.65, 1.015, points[:, 1]))
+    reference = (points / units + floor) * 10
     names, parents, centers, weights = build_rig(cache, obj, points)
     body_tri = obj.tri[obj.groups == "body"]
+    settle_lips(points, body_tri)
     normals = smooth_normals(points, body_tri)
-    keys, arms, along = shape_keys(points, weights, names, centers, normals, load)
+    keys, arms, along = anatomical_keys(points, body_tri, weights, names, centers, normals,
+                                        lambda name: units * raw(name), gender)
     pack = cache / "pack"
     glb = Glb()
-    skin = glb.material("Skin", (1, 1, 1), .77, texture(pack / "skins/young_caucasian_male/young_lightskinned_male_diffuse.png", 1024, softness=.5))
-    jersey = glb.material("Training jersey • tint", (.285, .292, .305), .88, knit_texture())
-    shorts = glb.material("Training shorts • tint", (.078, .080, .088), .91)
-    binding = glb.material("Sportswear binding • tint", (.160, .168, .18), .89)
+    skin_file = pack / f"skins/young_caucasian_{gender}/young_lightskinned_{gender}_diffuse.png"
+    skin = glb.material("Skin", (1, 1, 1), .66, texture(skin_file, 2048))
+    glb.doc["materials"][skin]["normalTexture"] = {"index": glb.texture("Skin detail", skin_detail(skin_file)), "scale": .25}
+    jersey = glb.material("Jersey", (.19, .23, .26), .87, knit_texture())
+    shorts = glb.material("Shorts", (.05, .067, .08), .9)
+    bra = glb.material("SportsBra", (.19, .23, .26), .87) if gender == "female" else None
     knit = glb.doc["materials"][jersey]["pbrMetallicRoughness"]["baseColorTexture"]
-    for material in (shorts, binding):
+    for material in [shorts] + ([bra] if bra is not None else []):
         glb.doc["materials"][material]["pbrMetallicRoughness"]["baseColorTexture"] = knit
-    shoes = glb.material("Trainers • tint", (.88, .88, .88), .83,
+    shoes = glb.material("Trainers", (.88, .88, .88), .83,
                          texture(pack / "clothes/shoes05/shoes05_diffuse.png", 512, grey=True))
     hair = glb.material("Hair", (.65, .56, .49), .82, texture(pack / "hair/short01/short01_diffuse.png", 512, alpha=True), True)
     brow = glb.material("Brows", (.58, .50, .46), .86, texture(pack / "eyebrows/eyebrow001/eyebrow001.png", 256, alpha=True), True)
-    eyes = glb.material("Eyes", (.94, .94, .94), .36, texture(pack / "eyes/materials/brown_eye.png", 256))
+    eyes = glb.material("Eyes", (.94, .94, .94), .36, texture(pack / "eyes/materials/grey_eye.png", 256))
     accessories = []
     hide = set()
     tree = cKDTree(points[body_ids])
@@ -477,6 +450,7 @@ def build(cache, destination):
     ):
         mesh = Obj(base.with_suffix(".obj"))
         fitted, removed = fitted_proxy(base.with_suffix(".mhclo"), reference, floor)
+        fitted *= units
         assert fitted.shape == mesh.points.shape, label
         if label == "Trainers":
             hide.update(removed)
@@ -489,12 +463,14 @@ def build(cache, destination):
             attachment[:, names.index("head")] = 1
         accessories.append((label, mesh, fitted, attachment, mat))
 
-    points, shirt_field, shorts_field = fabric(points, body_tri, normals, arms, along)
+    shirt_field, shorts_field, bra_field = clothing_fields(points, arms, along, centers, names)
     relax_forearms(points, keys, names, centers, weights)
     glb.rig(names, parents, centers)
     keep = (obj.groups == "body") & ~np.all(np.isin(obj.tri, list(hide)), axis=1)
-    garment_fields = [(shirt_field - .005, jersey), (shirt_field, binding),
-                      (shorts_field - .005, shorts), (shorts_field, binding)]
+    garment_fields = [(shorts_field, shorts)]
+    if bra is not None:
+        garment_fields.append((bra_field, bra))
+    garment_fields.append((shirt_field, jersey))
     vi, ti, mix, groups = split_surface(obj.tri[keep], obj.tex_tri[keep], garment_fields, skin)
 
     def interpolate(values, ids=vi):
@@ -512,11 +488,19 @@ def build(cache, destination):
     surface_points = interpolate(points)
     skinning = fit_joint_weights(surface_points, interpolate(weights), names, centers)
     glb.mesh("Athlete", surface_points, base_normals, interpolate(obj.uv, ti), skinning, groups, morphs)
+    # Variants swap materials on one skinned surface, including in external glTF viewers.
+    glb.doc["extensionsUsed"] = ["KHR_materials_variants"]
+    glb.doc["extensions"] = {"KHR_materials_variants": {"variants": [{"name": "Assessment"}]}}
+    for prim in glb.doc["meshes"][0]["primitives"]:
+        if prim["material"] == jersey:
+            prim["extensions"] = {"KHR_materials_variants": {"mappings": [{"material": skin, "variants": [0]}]}}
     for label, mesh, fitted, attachment, mat in accessories:
         surface_mesh(glb, mesh, fitted, attachment, mat, label)
     squat(glb, names, centers, parents)
     glb.doc["asset"]["copyright"] = "Adapted from MakeHuman Community CC0 system assets"
-    glb.save(destination)
+    glb.doc["asset"]["extras"] = {"gender": gender, "heightMeters": float(points[body_ids, 1].max()),
+                                 "bodyParamsVersion": 2}
+    glb.save(destination, gender)
     print(f"{len(names)} joints, {len(morphs)} regional shape keys, {sum(map(len, groups.values()))} body triangles")
 
 
@@ -525,4 +509,6 @@ if __name__ == "__main__":
     parser.add_argument("--cache", type=Path, required=True, help="Local directory for upstream CC0 sources")
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "assets" / "avatar")
     args = parser.parse_args()
-    build(args.cache, args.output)
+    fetch_sources(args.cache)
+    for gender in GENDERS:
+        build(args.cache, args.output, gender)

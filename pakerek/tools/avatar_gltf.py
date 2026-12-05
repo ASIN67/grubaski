@@ -50,15 +50,18 @@ class Glb:
         self.doc["accessors"].append(accessor)
         return len(self.doc["accessors"]) - 1
 
+    def texture(self, name, image):
+        payload, mime = image
+        index = len(self.doc["textures"])
+        self.doc["images"].append({"name": name, "bufferView": self.view(payload), "mimeType": mime})
+        self.doc["textures"].append({"sampler": 0, "source": index})
+        return index
+
     def material(self, name, rgb, roughness, image=None, alpha=False):
         pbr = {"baseColorFactor": [*rgb, 1], "roughnessFactor": roughness, "metallicFactor": 0}
         material = {"name": name, "pbrMetallicRoughness": pbr}
         if image:
-            payload, mime = image
-            number = len(self.doc["images"])
-            self.doc["images"].append({"name": name, "bufferView": self.view(payload), "mimeType": mime})
-            self.doc["textures"].append({"sampler": 0, "source": number})
-            pbr["baseColorTexture"] = {"index": number}
+            pbr["baseColorTexture"] = {"index": self.texture(name, image)}
         if alpha:
             material.update(alphaMode="MASK", alphaCutoff=.40, doubleSided=True)
         self.doc["materials"].append(material)
@@ -124,7 +127,7 @@ class Glb:
             clip["samplers"].append(sample)
         self.doc["animations"].append(clip)
 
-    def save(self, directory):
+    def save(self, directory, gender):
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         self.data.extend(bytes(-len(self.data) % 4))
@@ -134,6 +137,8 @@ class Glb:
         total = 28 + len(encoded) + len(self.data)
         blob = (struct.pack("<4sIIII", b"glTF", 2, total, len(encoded), 0x4E4F534A) + encoded
                 + struct.pack("<II", len(self.data), 0x004E4942) + self.data)
-        (directory / "pakerek-athlete.glb").write_bytes(blob)
+        suffix = "-female" if gender == "female" else ""
+        (directory / f"pakerek-athlete{suffix}.glb").write_bytes(blob)
         offline = base64.b64encode(gzip.compress(blob, compresslevel=8, mtime=0)).decode("ascii")
-        (directory / "athlete-offline.js").write_text(f'globalThis.PakerekAthleteGzip="{offline}";\n', encoding="ascii")
+        (directory / f"athlete{suffix}-offline.js").write_text(
+            f'globalThis.PakerekAthleteData ??= {{}};\nglobalThis.PakerekAthleteData.{gender}="{offline}";\n', encoding="ascii")

@@ -224,8 +224,8 @@ img.illustrated-poster { object-fit: contain; background: #181521; }
 .progress-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
 .avatar-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: .85rem; max-width: 930px; align-items: start; }
 .avatar-stage { display: grid; gap: .9rem; justify-items: start; }
-.avatar-stage canvas { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; background: radial-gradient(ellipse at 50% 35%, #302347, #120e1c 76%); }
-.avatar-stage canvas.avatar-rotatable { cursor: grab; touch-action: pan-y; }
+.avatar-stage canvas { display: block; width: 100%; height: auto; aspect-ratio: 20 / 17; border: 1px solid var(--line); border-radius: 12px; background: radial-gradient(ellipse at 50% 44%, #808491 0%, #55596a 55%, #353646 100%); }
+.avatar-stage canvas.avatar-rotatable { cursor: grab; touch-action: none; }
 .avatar-stage canvas.avatar-rotatable:active { cursor: grabbing; }
 .avatar-rotation { display: grid; width: 100%; gap: .22rem; }
 .avatar-rotation label { display: flex; justify-content: space-between; gap: .5rem; }
@@ -234,6 +234,11 @@ img.illustrated-poster { object-fit: contain; background: #181521; }
 .avatar-controls input { min-height: 36px; padding: 0; border: 0; background: transparent; accent-color: var(--accent); }
 .avatar-controls fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem 1rem; min-width: 0; margin: 0; padding: .5rem 0 0; border: 0; }
 .avatar-controls legend { color: var(--accent); font-weight: 750; }
+.avatar-presets { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .6rem; }
+.avatar-controls summary { cursor: pointer; font-weight: 700; }
+.avatar-controls output { color: var(--muted); font-variant-numeric: tabular-nums; }
+.avatar-controls input[type=color] { width: 100%; cursor: pointer; }
+.avatar-controls .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 @media (max-width: 630px) {
   .avatar-layout { grid-template-columns: minmax(0, 1fr); }

@@ -1,182 +1,188 @@
 'use strict';
 
 globalThis.PakerekAvatar = (() => {
+  const api = globalThis.PakerekBodyParams;
+  const storeKey = 'pakerek.avatar.body.v2';
   const proportions = {shoulders: 100, waist: 100, thighs: 100};
   const planarControls = {shoulders: 'Szerokość barków', waist: 'Szerokość talii', thighs: 'Grubość ud'};
-  const muscles = {
-    Muscle_Deltoids: 'Barki', Muscle_Pectorals: 'Klatka piersiowa', Muscle_Lats: 'Najszersze grzbietu',
-    Muscle_Biceps: 'Bicepsy', Muscle_Triceps: 'Tricepsy', Muscle_Quadriceps: 'Przód ud', Muscle_Calves: 'Łydki',
-  };
-  const fat = {
-    Fat_Abdomen_Visceral: 'Brzuch · wysunięcie', Fat_Abdomen_Subcutaneous: 'Brzuch · warstwa podskórna',
-    Fat_Chest: 'Klatka piersiowa', Fat_Thighs: 'Uda', Fat_Hips: 'Biodra',
-  };
-  const shape = Object.fromEntries([...Object.keys(muscles), ...Object.keys(fat)].map((name) => [name, 0]));
-  const squatDuration = 2400;
-  let angle = 20;
-
-  function sliders(labels, values, min, max) {
-    return Object.entries(labels).map(([name, label]) => `<label class="field">${label}
-      <input type="range" name="${name}" min="${min}" max="${max}" value="${values[name]}">
-    </label>`).join('');
+  const colors = {skinHex: 'Skóra', hairHex: 'Włosy', browHex: 'Brwi', eyeHex: 'Tęczówki',
+    topHex: 'Góra stroju', shortsHex: 'Spodenki', shoesHex: 'Buty'};
+  let state;
+  function read() {
+    try { return api.applyBodyParams(JSON.parse(localStorage.getItem(storeKey)) ?? {}); }
+    catch { return api.defaults(); }
+  }
+  function save() { try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch { /* Optional on file:// */ } }
+  function range(name, label, min, max, value, unit = '') {
+    return `<label class="field"><span>${label} <output>${value}${unit}</output></span>
+      <input type="range" name="${name}" min="${min}" max="${max}" step="1" value="${value}" data-unit="${unit}"></label>`;
+  }
+  function zones(labels) {
+    return Object.entries(labels).map(([name,label]) => range(name,label,0,100,Math.round(state.zones[name]*100),'%')).join('');
   }
 
   function view() {
-    return `<header class="page-title">
-      <div><h1>Awatar</h1><p>Dopasuj sylwetkę i sprawdź ją w przysiadzie.</p></div>
-      <a class="button" href="#postepy">Wróć do postępów</a>
-    </header>
-    <div class="avatar-layout">
-      <section class="panel avatar-stage" aria-label="Podgląd awatara">
-        <canvas width="800" height="680" role="img" aria-label="Męska sylwetka w szarym stroju sportowym">Twoja przeglądarka nie obsługuje podglądu postaci.</canvas>
-        <p class="subtle" role="status" data-avatar-loading>Wczytywanie modelu 3D…</p>
-        <div class="avatar-rotation" hidden>
-          <label for="avatar-angle"><strong>Obrót 360°</strong><span data-avatar-angle aria-hidden="true"></span></label>
-          <input id="avatar-angle" type="range" min="0" max="360" step="1" aria-describedby="avatar-rotation-help">
-          <p class="subtle" id="avatar-rotation-help">Przeciągnij postać w bok lub użyj suwaka.</p>
-        </div>
-        <p class="subtle" data-avatar-fallback hidden>Uproszczony podgląd 2D. Pełny model możesz pobrać w formacie GLB.</p>
-        <div class="progress-actions"><button type="button" class="button button-primary" data-avatar-play disabled>Pokaż przysiad</button>
-          <a class="button" href="./assets/avatar/pakerek-athlete.glb" download>Pobierz model GLB</a></div>
-      </section>
-      <section class="panel avatar-controls" aria-labelledby="avatar-proportions">
-        <div><h2 id="avatar-proportions">Sylwetka</h2><p class="subtle">Suwaki określają siłę zmiany wyglądu. Ustawienia są tymczasowe.</p></div>
-        <fieldset data-avatar-zones disabled><legend>Mięśnie</legend>${sliders(muscles, shape, 0, 100)}</fieldset>
-        <fieldset data-avatar-zones disabled><legend>Tkanka tłuszczowa</legend>${sliders(fat, shape, 0, 100)}</fieldset>
-        <fieldset data-avatar-planar hidden><legend>Proporcje 2D</legend>${sliders(planarControls, proportions, 75, 125)}</fieldset>
-      </section>
-    </div>`;
+    state = read();
+    const [min,,max] = api.ranges[state.gender];
+    return `<header class="page-title"><div><h1>Awatar</h1></div><a class="button" href="#postepy">Wróć do postępów</a></header>
+    <div class="avatar-layout"><section class="panel avatar-stage" aria-label="Podgląd awatara">
+      <canvas width="800" height="680" role="img" aria-label="Sylwetka 3D"></canvas>
+      <p class="subtle" role="status" data-avatar-loading>Wczytywanie modelu 3D…</p>
+      <div class="avatar-rotation" hidden><div class="avatar-presets" aria-label="Ujęcie">
+        <button type="button" class="button" data-angle="0">Przód</button>
+        <button type="button" class="button" data-angle="90">Bok</button>
+        <button type="button" class="button" data-angle="180">Tył</button>
+        <button type="button" class="button" data-zoom="1.2" aria-label="Przybliż">+</button>
+        <button type="button" class="button" data-zoom="0.833333" aria-label="Oddal">−</button></div>
+        <label for="avatar-angle"><strong>Obrót 360°</strong><span data-avatar-angle></span></label>
+        <input id="avatar-angle" type="range" min="0" max="360" step="1" aria-describedby="avatar-rotation-help">
+        <p class="subtle" id="avatar-rotation-help">Przeciągnij, aby obrócić lub pochylić widok. Zbliż dwoma palcami lub kółkiem myszy.</p></div>
+      <p class="subtle" data-avatar-fallback hidden>Uproszczony podgląd 2D. Pełny model możesz pobrać w formacie GLB.</p>
+      <div class="progress-actions"><button type="button" class="button button-primary" data-avatar-play disabled>Pokaż przysiad</button>
+        <button type="button" class="button" data-download>Pobierz bazę GLB</button></div></section>
+      <section class="panel avatar-controls" aria-label="Parametry modelu">
+        <fieldset data-body disabled><legend>Sylwetka</legend>
+          <label class="field">Wariant<select name="gender"><option value="male">Męski</option><option value="female">Żeński</option></select></label>
+          <label class="field">Strój<select name="outfit"><option value="training">Treningowy</option><option value="assessment">Ocena sylwetki</option></select></label>
+          ${range('heightCm','Wzrost',140,215,state.heightCm,' cm')}
+          ${range('bodyFatPct','Tkanka tłuszczowa',min,max,Math.round(state.bodyFatPct),'%')}
+          ${range('muscleMassFactor','Umięśnienie',0,100,Math.round(state.muscleMassFactor*100),'%')}
+        </fieldset>
+        <details data-body><summary>Mięśnie</summary><fieldset data-avatar-zones disabled><legend class="sr-only">Mięśnie</legend>${zones(api.muscles)}</fieldset></details>
+        <details data-body><summary>Rozkład tkanki tłuszczowej</summary><fieldset data-avatar-zones disabled><legend class="sr-only">Tkanka tłuszczowa</legend>${zones(api.fat)}</fieldset></details>
+        <details data-body><summary>Kolory</summary><fieldset data-avatar-zones disabled><legend class="sr-only">Kolory</legend>
+          ${Object.entries(colors).map(([key,label]) => `<label class="field">${label}<input type="color" name="${key}" value="${state.appearance[key]}"></label>`).join('')}</fieldset></details>
+        <button type="button" class="button" data-body data-reset>Przywróć ustawienia początkowe</button>
+        <fieldset data-avatar-planar hidden><legend>Proporcje 2D</legend>${Object.entries(planarControls).map(([n,l]) => range(n,l,75,125,proportions[n],'%')).join('')}</fieldset>
+      </section></div>`;
   }
 
   function mount(screen) {
     let canvas = screen.querySelector('.avatar-stage canvas');
-    const play = screen.querySelector('[data-avatar-play]');
-    const slider = screen.querySelector('#avatar-angle');
-    const rotation = slider.closest('.avatar-rotation');
-    const angleReadout = screen.querySelector('[data-avatar-angle]');
-    const fallbackNote = screen.querySelector('[data-avatar-fallback]');
-    const loading = screen.querySelector('[data-avatar-loading]');
-    const zones = screen.querySelectorAll('[data-avatar-zones]');
-    let active = true;
-    let model;
-    let context;
-    let depth = 0;
-    let frame = null;
-    let start;
-
+    const find = s => screen.querySelector(s);
+    const play = find('[data-avatar-play]'), loading = find('[data-avatar-loading]');
+    const slider = find('#avatar-angle'), rotation = find('.avatar-rotation'), controls = find('.avatar-controls');
+    let active = true, model, context, depth = 0, frame = null, start;
+    let revision = 0;
+    function reflect() {
+      const bf = find('[name="bodyFatPct"]');
+      [bf.min,,bf.max] = api.ranges[state.gender];
+      const values = {...state.appearance, gender: state.gender, heightCm: state.heightCm,
+        bodyFatPct: Math.round(state.bodyFatPct), muscleMassFactor: Math.round(state.muscleMassFactor * 100)};
+      for (const [key,value] of Object.entries(state.zones)) values[key] = Math.round(value * 100);
+      for (const [name,value] of Object.entries(values)) {
+        const input = controls.querySelector('[name="'+name+'"]');
+        input.value = value;
+        if (input.type === 'range') input.closest('label').querySelector('output').value = value + input.dataset.unit;
+      }
+    }
     function render() {
-      if (model) model.draw(shape, depth, angle * Math.PI / 180);
+      if (model) model.setPose(depth);
       else if (context) draw(context, proportions, depth);
     }
-
     function showFallback() {
       canvas.removeEventListener('webglcontextlost', showFallback);
       model?.dispose();
       model = null;
       const replacement = canvas.cloneNode(true);
+      replacement.width = 800; replacement.height = 680;
       replacement.classList.remove('avatar-rotatable');
-      replacement.setAttribute('aria-label', 'Uproszczona postać 2D z regulowanymi proporcjami');
+      replacement.setAttribute('aria-label','Uproszczona postać 2D');
       canvas.replaceWith(replacement);
       canvas = replacement;
       context = canvas.getContext('2d');
       context?.scale(canvas.width / 320, canvas.height / 272);
       rotation.hidden = true;
       loading.hidden = true;
-      for (const zone of zones) zone.hidden = true;
-      screen.querySelector('[data-avatar-planar]').hidden = false;
-      fallbackNote.hidden = false;
+      for (const group of controls.querySelectorAll('[data-body]')) group.hidden = true;
+      find('[data-avatar-planar]').hidden = false;
+      find('[data-avatar-fallback]').hidden = false;
       play.disabled = !context;
       render();
     }
 
-    function turn(value) {
-      angle = value;
-      slider.value = String(Math.round(angle));
-      const label = `${slider.value}°`;
-      slider.setAttribute('aria-valuetext', label);
-      angleReadout.textContent = label;
-      render();
+    async function update(patch) {
+      const ticket = ++revision;
+      const previous = state;
+      state = api.applyBodyParams(patch, state);
+      reflect();
+      try {
+        await model.applyBodyParams(state);
+        if (active && ticket === revision) save();
+      } catch {
+        if (!active || ticket !== revision) return;
+        state = previous;
+        reflect();
+        loading.textContent = 'Nie udało się wczytać wybranego modelu.';
+        loading.hidden = false;
+      }
     }
-
+    function onView(v) {
+      const angle = Math.round(v.angle) % 360;
+      slider.value = angle;
+      slider.setAttribute('aria-valuetext', angle + '°');
+      find('[data-avatar-angle]').textContent = angle + '°';
+    }
+    controls.addEventListener('input', event => {
+      const el = event.target, name = el.name;
+      if (!name) return;
+      if (el.closest('[data-avatar-planar]')) {
+        proportions[name] = el.valueAsNumber;
+        el.closest('label').querySelector('output').value = el.value + '%';
+        render();
+      } else if (Object.hasOwn(state.zones, name)) update({zones: {[name]: el.valueAsNumber / 100}});
+      else if (Object.hasOwn(state.appearance, name)) update({appearance: {[name]: el.value}});
+      else if (name === 'gender') update({gender: el.value});
+      else update({[name]: name === 'muscleMassFactor' ? el.valueAsNumber / 100 : el.valueAsNumber});
+    });
     function stop() {
       cancelAnimationFrame(frame);
-      frame = null;
-      start = undefined;
-      depth = 0;
+      depth = 0; frame = null; start = undefined;
       play.textContent = 'Pokaż przysiad';
       render();
     }
-
     function animate(time) {
-      if (!canvas.isConnected) return;
+      if (!active) return;
       start ??= time;
-      const progress = (time - start) / squatDuration;
-      if (progress >= 1) {
-        stop();
-        return;
-      }
+      const progress = (time - start) / 2400;
+      if (progress >= 1) return stop();
       depth = (1 - Math.cos(progress * 2 * Math.PI)) / 2;
       render();
       frame = requestAnimationFrame(animate);
     }
-
     play.addEventListener('click', () => {
-      if (frame !== null) {
-        stop();
-        return;
-      }
+      if (frame !== null) return stop();
       play.textContent = 'Zatrzymaj przysiad';
       frame = requestAnimationFrame(animate);
     });
-
-    for (const input of screen.querySelectorAll('.avatar-controls input')) {
-      input.addEventListener('input', () => {
-        const values = input.closest('[data-avatar-planar]') ? proportions : shape;
-        values[input.name] = input.valueAsNumber;
-        render();
-      });
-    }
-
-    function enableRotation() {
+    find('[data-reset]').addEventListener('click', () => {
+      stop();
+      model.setView({angle: 0, tilt: 3, zoom: 1});
+      update(api.defaults(state.gender));
+    });
+    find('[data-download]').addEventListener('click', () => globalThis.PakerekAvatarModel.download(state.gender).catch(() => {
+      loading.textContent = 'Nie udało się pobrać modelu.'; loading.hidden = false;
+    }));
+    slider.addEventListener('input', () => model?.setView({angle: slider.valueAsNumber}));
+    rotation.addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (!button || !model) return;
+      if (button.hasAttribute('data-angle')) model.setView({angle: +button.dataset.angle, tilt: 0});
+      else model.setView({zoom: model.getView().zoom * Number(button.dataset.zoom)});
+    });
+    reflect();
+    globalThis.PakerekAvatarModel.create(canvas, state, onView).then(loaded => {
+      if (!active) { loaded?.dispose(); return; }
+      model = loaded;
+      if (!model) return showFallback();
       play.disabled = false;
       loading.hidden = true;
-      for (const zone of zones) zone.disabled = false;
+      for (const group of controls.querySelectorAll('fieldset:not([data-avatar-planar])')) group.disabled = false;
       canvas.classList.add('avatar-rotatable');
       canvas.addEventListener('webglcontextlost', showFallback, {once: true});
       rotation.hidden = false;
-      turn(angle);
-
-      slider.addEventListener('input', () => turn(slider.valueAsNumber));
-      let pointer = null;
-      let previousX;
-      canvas.addEventListener('pointerdown', (event) => {
-        if (pointer !== null || event.button !== 0) return;
-        pointer = event.pointerId;
-        previousX = event.clientX;
-        canvas.setPointerCapture(pointer);
-      });
-      canvas.addEventListener('pointermove', (event) => {
-        if (event.pointerId !== pointer) return;
-        const delta = (event.clientX - previousX) * 360 / canvas.clientWidth;
-        previousX = event.clientX;
-        turn(((angle + delta) % 360 + 360) % 360);
-      });
-      canvas.addEventListener('lostpointercapture', (event) => {
-        if (event.pointerId === pointer) pointer = null;
-      });
-    }
-    globalThis.PakerekAvatarModel.create(canvas).then((loaded) => {
-      if (!active) {
-        loaded?.dispose();
-        return;
-      }
-      model = loaded;
-      if (model) enableRotation();
-      else showFallback();
-    }).catch((error) => {
-      if (!active) return;
-      console.warn('Podgląd 3D jest niedostępny.', error);
-      showFallback();
+    }).catch(error => {
+      if (active) { console.warn('Podgląd 3D jest niedostępny.', error); showFallback(); }
     });
     return () => {
       active = false;
@@ -185,6 +191,7 @@ globalThis.PakerekAvatar = (() => {
       model?.dispose();
     };
   }
+
 
   function shift(point, x, y) {
     return {x: point.x + x, y: point.y + y};
