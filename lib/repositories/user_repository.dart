@@ -10,6 +10,7 @@ class UserRepository {
   final HiveService _hiveService;
 
   static const String _userProfileKey = 'current_user_profile';
+  static const String userProfileUpdatedAtKey = 'user_profile_updated_at';
 
   UserRepository({HiveService? hiveService})
       : _hiveService = hiveService ?? HiveService.instance;
@@ -34,6 +35,12 @@ class UserRepository {
   /// Persists or updates the complete user profile.
   Future<void> saveUserProfile(UserProfile profile) async {
     await _box.put(_userProfileKey, profile);
+    if (Hive.isBoxOpen(HiveService.settingsBoxName)) {
+      await _hiveService.settingsBox.put(
+        userProfileUpdatedAtKey,
+        DateTime.now().toUtc().toIso8601String(),
+      );
+    }
   }
 
   /// Alias for [saveUserProfile].

@@ -573,7 +573,7 @@ void main() {
       expect(repository.indexBuildCount, equals(1));
     });
 
-    test('invalidates index on saveProduct, saveProducts, toggleFavorite, cacheRemoteProducts, and deleteProduct',
+    test('updates cached index incrementally on saveProducts, toggleFavorite, cacheRemoteProducts, and deleteProduct without full rebuilds',
         () async {
       const itemA = FoodProduct(
         id: 'inv_a',
@@ -597,18 +597,18 @@ void main() {
       expect(repository.searchLocalProducts('jogurt').map((p) => p.id), ['inv_a']);
       expect(repository.indexBuildCount, equals(1));
 
-      // saveProducts invalidates index
+      // saveProducts updates index incrementally
       await repository.saveProducts([itemB]);
       expect(repository.searchLocalProducts('jogurt').length, equals(2));
-      expect(repository.indexBuildCount, equals(2));
+      expect(repository.indexBuildCount, equals(1));
 
-      // toggleFavorite invalidates index even though box.length stays identical
+      // toggleFavorite updates item in place without rebuilding all products
       await repository.toggleFavorite(itemB);
       final afterFav = repository.searchLocalProducts('jogurt');
       expect(afterFav.first.id, equals('inv_b'));
-      expect(repository.indexBuildCount, equals(3));
+      expect(repository.indexBuildCount, equals(1));
 
-      // cacheRemoteProducts invalidates index when adding new products
+      // cacheRemoteProducts inserts new products incrementally
       const remoteItem = FoodProduct(
         id: 'inv_remote',
         name: 'Jogurt grecki C',
@@ -620,13 +620,21 @@ void main() {
       );
       await repository.cacheRemoteProducts([remoteItem]);
       expect(repository.searchLocalProducts('jogurt').length, equals(3));
-      expect(repository.indexBuildCount, equals(4));
+      expect(repository.indexBuildCount, equals(1));
 
-      // deleteProduct invalidates index
+      // deleteProduct removes item incrementally
       await repository.deleteProduct('inv_a');
       expect(repository.searchLocalProducts('jogurt').map((p) => p.id),
           isNot(contains('inv_a')));
-      expect(repository.indexBuildCount, equals(5));
+      expect(repository.indexBuildCount, equals(1));
+    });
+
+    test('sanitizePostgrestPattern strips commas, parentheses, and wildcards', () {
+      expect(
+        ProductRepository.sanitizePostgrestPattern('ser, (50%) *test*_'),
+        equals('ser 50 test'),
+      );
+      expect(ProductRepository.sanitizePostgrestPattern(',()%_*\\'), isEmpty);
     });
   });
 }

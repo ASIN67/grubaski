@@ -39,12 +39,17 @@ self.addEventListener('fetch', (event) => {
   if (!shellUrls.has(shellUrl)) return;
   event.respondWith((async () => {
     const cache = await caches.open(cacheName);
-    try {
-      return await fetch(request);
-    } catch (error) {
-      const cached = await cache.match(shellUrl);
-      if (cached) return cached;
-      throw error;
+    if (isIndex) {
+      try {
+        return await fetch(request);
+      } catch (error) {
+        const cached = await cache.match(shellUrl);
+        if (cached) return cached;
+        throw error;
+      }
     }
+    const cached = await cache.match(shellUrl);
+    if (cached) return cached;
+    return await fetch(request);
   })());
 });

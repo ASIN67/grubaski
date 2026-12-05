@@ -26,7 +26,7 @@ class ProductRepository {
         _supabaseService = supabaseService ?? SupabaseService.instance;
 
   Box<FoodProduct> get _box => _hiveService.foodProductsBox;
-  List<_IndexedProduct>? _cachedIndex;
+  Map<String, _IndexedProduct>? _cachedIndexById;
   bool _indexDirty = true;
   int _cachedBoxLength = -1;
 
@@ -35,37 +35,69 @@ class ProductRepository {
 
   void _invalidateIndex() {
     _indexDirty = true;
-    _cachedIndex = null;
+    _cachedIndexById = null;
   }
 
-  List<_IndexedProduct> _getIndex() {
-    final cached = _cachedIndex;
+  static bool _isSearchableProduct(FoodProduct p) =>
+      !p.isRecipe && !p.id.startsWith('recipe_');
+
+  static _IndexedProduct _buildIndexedProduct(FoodProduct p) {
+    final nTokens = tokenizeForSearch(p.name);
+    final bTokens =
+        p.brand != null ? tokenizeForSearch(p.brand!) : const <String>[];
+    return _IndexedProduct(
+      product: p,
+      nameNorm: normalizeForSearch(p.name),
+      brandNorm: p.brand != null ? normalizeForSearch(p.brand!) : null,
+      barcode: p.barcode?.trim() ?? '',
+      nameTokens: nTokens,
+      nameStems: nTokens.map(polishStem).toList(growable: false),
+      brandTokens: bTokens,
+      brandStems: bTokens.map(polishStem).toList(growable: false),
+    );
+  }
+
+  void _upsertCachedIndex(Iterable<FoodProduct> products) {
+    final cached = _cachedIndexById;
+    if (_indexDirty || cached == null) {
+      _indexDirty = true;
+      return;
+    }
+    for (final p in products) {
+      if (_isSearchableProduct(p)) {
+        cached[p.id] = _buildIndexedProduct(p);
+      } else {
+        cached.remove(p.id);
+      }
+    }
+    _cachedBoxLength = _box.length;
+  }
+
+  void _removeFromCachedIndex(String id) {
+    final cached = _cachedIndexById;
+    if (_indexDirty || cached == null) {
+      _invalidateIndex();
+      return;
+    }
+    cached.remove(id);
+    _cachedBoxLength = _box.length;
+  }
+
+  Iterable<_IndexedProduct> _getIndex() {
+    final cached = _cachedIndexById;
     final boxLength = _box.length;
     if (!_indexDirty && cached != null && _cachedBoxLength == boxLength) {
-      return cached;
+      return cached.values;
     }
     indexBuildCount++;
-    final index = _box.values
-        .where((p) => !p.isRecipe && !p.id.startsWith('recipe_'))
-        .map((p) {
-          final nTokens = tokenizeForSearch(p.name);
-          final bTokens = p.brand != null ? tokenizeForSearch(p.brand!) : const <String>[];
-          return _IndexedProduct(
-            product: p,
-            nameNorm: normalizeForSearch(p.name),
-            brandNorm: p.brand != null ? normalizeForSearch(p.brand!) : null,
-            barcode: p.barcode?.trim() ?? '',
-            nameTokens: nTokens,
-            nameStems: nTokens.map(polishStem).toList(growable: false),
-            brandTokens: bTokens,
-            brandStems: bTokens.map(polishStem).toList(growable: false),
-          );
-        })
-        .toList(growable: false);
-    _cachedIndex = index;
+    final indexMap = <String, _IndexedProduct>{
+      for (final p in _box.values)
+        if (_isSearchableProduct(p)) p.id: _buildIndexedProduct(p),
+    };
+    _cachedIndexById = indexMap;
     _cachedBoxLength = boxLength;
     _indexDirty = false;
-    return index;
+    return indexMap.values;
   }
 
   /// Returns all food products saved in local storage.
@@ -141,22 +173,36 @@ class ProductRepository {
 
   /// Persists a food product in local storage using its [FoodProduct.id] as key.
   Future<void> saveProduct(FoodProduct product) async {
+    final canPatch =
+        !_indexDirty && _cachedIndexById != null && _box.length == _cachedBoxLength;
     await _box.put(product.id, product);
-    _invalidateIndex();
+    if (canPatch) {
+      _upsertCachedIndex([product]);
+    } else {
+      _invalidateIndex();
+    }
   }
 
   /// Persists multiple food products in a single batch operation.
   Future<void> saveProducts(Iterable<FoodProduct> products) async {
     if (products.isEmpty) return;
+    final canPatch =
+        !_indexDirty && _cachedIndexById != null && _box.length == _cachedBoxLength;
     final map = {for (final p in products) p.id: p};
     await _box.putAll(map);
-    _invalidateIndex();
+    if (canPatch) {
+      _upsertCachedIndex(map.values);
+    } else {
+      _invalidateIndex();
+    }
   }
 
   /// Resolves remote results to cached products, preserving their favorite state.
   Future<List<FoodProduct>> cacheRemoteProducts(
     Iterable<FoodProduct> products,
   ) async {
+    final canPatch =
+        !_indexDirty && _cachedIndexById != null && _box.length == _cachedBoxLength;
     final byBarcode = <String, FoodProduct>{
       for (final product in _box.values)
         if (product.barcode != null && product.barcode!.isNotEmpty)
@@ -180,7 +226,11 @@ class ProductRepository {
     }
     if (newProducts.isNotEmpty) {
       await _box.putAll(newProducts);
-      _invalidateIndex();
+      if (canPatch) {
+        _upsertCachedIndex(newProducts.values);
+      } else {
+        _invalidateIndex();
+      }
     }
     return results.values.toList();
   }
@@ -237,8 +287,14 @@ class ProductRepository {
 
   /// Deletes a food product by its [id] from local storage.
   Future<void> deleteProduct(String id) async {
+    final canPatch =
+        !_indexDirty && _cachedIndexById != null && _box.length == _cachedBoxLength;
     await _box.delete(id);
-    _invalidateIndex();
+    if (canPatch) {
+      _removeFromCachedIndex(id);
+    } else {
+      _invalidateIndex();
+    }
   }
 
   /// Creates and saves a new custom food product authored by the user.
@@ -308,8 +364,10 @@ class ProductRepository {
 
     try {
       final table = _supabaseService.publicProductsTable;
-      if (table == null) return;
       final userId = _supabaseService.currentUserId;
+      if (table == null || !_supabaseService.isAuthenticated || userId == null) {
+        return;
+      }
 
       await table.upsert({
         'id': product.id,
@@ -324,7 +382,7 @@ class ProductRepository {
         'serving_size_grams': product.servingSizeGrams,
         'serving_name': product.servingName,
         'is_custom': true,
-        if (userId != null) 'created_by': userId,
+        'created_by': userId,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
       debugPrint('ProductRepository: Uploaded custom product ${product.id} to Supabase.');
@@ -654,6 +712,14 @@ class ProductRepository {
     }
   }
 
+  @visibleForTesting
+  static String sanitizePostgrestPattern(String value) {
+    return value
+        .replaceAll(RegExp(r'[,()*%_\\"]'), ' ')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ');
+  }
+
   Future<List<FoodProduct>> _searchSupabaseProducts(
     String query, {
     int limit = 25,
@@ -664,23 +730,28 @@ class ProductRepository {
       final clean = query.trim();
       if (clean.isEmpty) return const [];
 
+      final safeClean = sanitizePostgrestPattern(clean);
       final tokens = tokenizeForSearch(clean);
       final stems = tokens.map(polishStem).toList();
 
-      final conditions = <String>[
-        'name.ilike.%$clean%',
-        'brand.ilike.%$clean%',
-      ];
+      final conditions = <String>[];
+      if (safeClean.isNotEmpty) {
+        conditions.add('name.ilike.%$safeClean%');
+        conditions.add('brand.ilike.%$safeClean%');
+      }
       if (RegExp(r'^\d+$').hasMatch(clean)) {
         conditions.add('barcode.eq.$clean');
       }
       for (final token in tokens.take(4)) {
-        conditions.add('name.ilike.%$token%');
-        conditions.add('brand.ilike.%$token%');
+        final safeToken = sanitizePostgrestPattern(token);
+        if (safeToken.isEmpty) continue;
+        conditions.add('name.ilike.%$safeToken%');
+        conditions.add('brand.ilike.%$safeToken%');
       }
       for (final stem in stems.take(3)) {
-        if (!tokens.contains(stem) && stem.length >= 3) {
-          conditions.add('name.ilike.%$stem%');
+        final safeStem = sanitizePostgrestPattern(stem);
+        if (!tokens.contains(stem) && safeStem.length >= 3) {
+          conditions.add('name.ilike.%$safeStem%');
         }
       }
       for (final t in tokens) {
@@ -696,6 +767,8 @@ class ProductRepository {
           conditions.add('brand.ilike.%Piątnica%');
         }
       }
+
+      if (conditions.isEmpty) return const [];
 
       final response = await table
           .select()

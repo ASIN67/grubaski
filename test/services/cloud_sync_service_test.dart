@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grubasek/models/models.dart';
+import 'package:grubasek/repositories/body_measurements_repository.dart';
 import 'package:grubasek/repositories/diary_repository.dart';
 import 'package:grubasek/repositories/product_repository.dart';
+import 'package:grubasek/repositories/user_repository.dart';
 import 'package:grubasek/repositories/weight_repository.dart';
 import 'package:grubasek/services/cloud_sync_service.dart';
 import 'package:grubasek/services/hive_service.dart';
@@ -555,6 +557,95 @@ void main() {
       expect(
         fakeSupabase.userProfiles.rows.first['daily_calories_goal'],
         equals(2150),
+      );
+    });
+
+    test('UserRepository.saveUserProfile records user_profile_updated_at and pushes newer local edits',
+        () async {
+      final fakeSupabase = _FakeSupabaseService(userId: 'user-1');
+      final customSync = CloudSyncService(
+        hiveService: hive,
+        supabaseService: fakeSupabase,
+      );
+      final userRepo = UserRepository(hiveService: hive);
+
+      fakeSupabase.userProfiles.rows.add(
+        makeRemoteProfileRow(
+          userId: 'user-1',
+          dailyCaloriesGoal: 1900,
+          updatedAtIso: '2026-11-20T10:00:00.000Z',
+        ),
+      );
+
+      await userRepo.saveUserProfile(makeProfile(dailyCaloriesGoal: 2300));
+      expect(
+        hive.settingsBox.get(CloudSyncService.userProfileUpdatedAtKey),
+        isA<String>(),
+      );
+
+      final counts = await customSync.syncUserProfile('user-1');
+      expect(counts.uploaded, equals(1));
+      expect(counts.downloaded, equals(0));
+      expect(
+        fakeSupabase.userProfiles.rows.first['daily_calories_goal'],
+        equals(2300),
+      );
+    });
+
+    test('syncBodyMeasurements uses user-scoped IDs and flushes deletion tombstones',
+        () async {
+      final fakeSupabase = _FakeSupabaseService(userId: 'user-1');
+      final customSync = CloudSyncService(
+        hiveService: hive,
+        supabaseService: fakeSupabase,
+      );
+      final bodyRepo = BodyMeasurementsRepository(hiveService: hive);
+
+      // Existing entry from another user on the same date should not collide on id
+      fakeSupabase.bodyMeasurements.rows.add({
+        'id': 'user-2_2026-11-25',
+        'user_id': 'user-2',
+        'date': '2026-11-25T00:00:00.000Z',
+        'waist_cm': 92.0,
+      });
+
+      final targetDate = DateTime(2026, 11, 25);
+      await bodyRepo.save(
+        BodyMeasurementsEntry(date: targetDate, waistCm: 84.5),
+      );
+
+      final uploadCounts = await customSync.syncBodyMeasurements('user-1');
+      expect(uploadCounts.uploaded, equals(1));
+      expect(
+        fakeSupabase.bodyMeasurements.rows
+            .any((r) => r['id'] == 'user-1_2026-11-25' && r['user_id'] == 'user-1'),
+        isTrue,
+      );
+      expect(fakeSupabase.bodyMeasurements.rows.length, equals(2));
+
+      // Local delete records tombstone and removes remote row on next sync
+      await bodyRepo.delete(targetDate);
+      expect(
+        hive.settingsBox.get(CloudSyncService.deletedBodyMeasurementIdsKey),
+        contains('2026-11-25'),
+      );
+
+      final afterDelete = await customSync.syncBodyMeasurements('user-1');
+      expect(afterDelete.uploaded, equals(0));
+      expect(afterDelete.downloaded, equals(0));
+      expect(
+        fakeSupabase.bodyMeasurements.rows
+            .any((r) => r['user_id'] == 'user-1'),
+        isFalse,
+      );
+      expect(
+        fakeSupabase.bodyMeasurements.rows
+            .any((r) => r['user_id'] == 'user-2'),
+        isTrue,
+      );
+      expect(
+        hive.settingsBox.get(CloudSyncService.deletedBodyMeasurementIdsKey),
+        isNull,
       );
     });
   });

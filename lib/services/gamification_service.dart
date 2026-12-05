@@ -42,6 +42,14 @@ class GamificationService {
     }
   }
 
+  Map<String, double> _aggregateDailyCalories(DiaryRepository diaryRepo) {
+    final totals = <String, double>{};
+    for (final entry in diaryRepo.getAllEntries()) {
+      totals[entry.dateKey] = (totals[entry.dateKey] ?? 0.0) + entry.calories;
+    }
+    return totals;
+  }
+
   /// Calculates the current and best streak of contiguous days adhering to the goal.
   StreakInfo calculateStreak({
     required DiaryRepository diaryRepo,
@@ -53,9 +61,10 @@ class GamificationService {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final yesterday = today.subtract(const Duration(days: 1));
+    final dailyCalories = _aggregateDailyCalories(diaryRepo);
 
-    final todaySummary = diaryRepo.getDailySummaryForDate(today);
-    final double todayCalories = todaySummary.totalCalories;
+    final double todayCalories =
+        dailyCalories[DateFormatter.toDateKey(today)] ?? 0.0;
     final bool isTodayLogged = todayCalories > 0;
     final bool isTodayAchieved = isDayGoalAchieved(
       consumedCalories: todayCalories,
@@ -63,8 +72,8 @@ class GamificationService {
       goal: goal,
     );
 
-    final yesterdaySummary = diaryRepo.getDailySummaryForDate(yesterday);
-    final double yesterdayCalories = yesterdaySummary.totalCalories;
+    final double yesterdayCalories =
+        dailyCalories[DateFormatter.toDateKey(yesterday)] ?? 0.0;
     final bool isYesterdayAchieved = isDayGoalAchieved(
       consumedCalories: yesterdayCalories,
       targetCalories: target,
@@ -78,9 +87,9 @@ class GamificationService {
       currentStreak = 1;
       var checkDate = yesterday;
       while (true) {
-        final daySummary = diaryRepo.getDailySummaryForDate(checkDate);
+        final cals = dailyCalories[DateFormatter.toDateKey(checkDate)] ?? 0.0;
         if (isDayGoalAchieved(
-          consumedCalories: daySummary.totalCalories,
+          consumedCalories: cals,
           targetCalories: target,
           goal: goal,
         )) {
@@ -95,9 +104,9 @@ class GamificationService {
       currentStreak = 1;
       var checkDate = yesterday.subtract(const Duration(days: 1));
       while (true) {
-        final daySummary = diaryRepo.getDailySummaryForDate(checkDate);
+        final cals = dailyCalories[DateFormatter.toDateKey(checkDate)] ?? 0.0;
         if (isDayGoalAchieved(
-          consumedCalories: daySummary.totalCalories,
+          consumedCalories: cals,
           targetCalories: target,
           goal: goal,
         )) {
@@ -114,7 +123,7 @@ class GamificationService {
 
     // All-time best streak across entire diary history
     final int bestStreak = _computeHistoricalBestStreak(
-      diaryRepo: diaryRepo,
+      dailyCalories: dailyCalories,
       targetCalories: target,
       goal: goal,
       currentStreak: currentStreak,
@@ -191,51 +200,47 @@ class GamificationService {
   }
 
   int _computeHistoricalBestStreak({
-    required DiaryRepository diaryRepo,
+    required Map<String, double> dailyCalories,
     required int targetCalories,
     required WeightGoal goal,
     required int currentStreak,
   }) {
-    final allEntries = diaryRepo.getAllEntries();
-    if (allEntries.isEmpty) return currentStreak;
+    if (dailyCalories.isEmpty) return currentStreak;
 
-    // Collect all unique date keys
-    final dateKeys = allEntries.map((e) => e.dateKey).toSet().toList();
-    final dates = <DateTime>[];
-    for (final dk in dateKeys) {
-      final parts = dk.split('-');
+    final datedEntries = <({DateTime date, double calories})>[];
+    for (final entry in dailyCalories.entries) {
+      final parts = entry.key.split('-');
       if (parts.length == 3) {
         final y = int.tryParse(parts[0]);
         final m = int.tryParse(parts[1]);
         final d = int.tryParse(parts[2]);
         if (y != null && m != null && d != null) {
-          dates.add(DateTime(y, m, d));
+          datedEntries.add((date: DateTime(y, m, d), calories: entry.value));
         }
       }
     }
 
-    if (dates.isEmpty) return currentStreak;
-    dates.sort((a, b) => a.compareTo(b));
+    if (datedEntries.isEmpty) return currentStreak;
+    datedEntries.sort((a, b) => a.date.compareTo(b.date));
 
     int maxStreak = currentStreak;
     int run = 0;
     DateTime? prevDate;
 
-    for (final date in dates) {
-      final summary = diaryRepo.getDailySummaryForDate(date);
+    for (final item in datedEntries) {
       final achieved = isDayGoalAchieved(
-        consumedCalories: summary.totalCalories,
+        consumedCalories: item.calories,
         targetCalories: targetCalories,
         goal: goal,
       );
 
       if (achieved) {
-        if (prevDate != null && date.difference(prevDate).inDays == 1) {
+        if (prevDate != null && item.date.difference(prevDate).inDays == 1) {
           run++;
         } else {
           run = 1;
         }
-        prevDate = date;
+        prevDate = item.date;
         if (run > maxStreak) {
           maxStreak = run;
         }
@@ -276,14 +281,15 @@ class GamificationService {
     // Average caloric balance over recent 7-14 logged days
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
+    final dailyCalories = _aggregateDailyCalories(diaryRepo);
 
     double recentCaloriesSum = 0.0;
     int loggedDaysCount = 0;
     for (int i = 0; i < 14; i++) {
       final d = today.subtract(Duration(days: i));
-      final sum = diaryRepo.getDailySummaryForDate(d);
-      if (sum.totalCalories >= 400.0) {
-        recentCaloriesSum += sum.totalCalories;
+      final cals = dailyCalories[DateFormatter.toDateKey(d)] ?? 0.0;
+      if (cals >= 400.0) {
+        recentCaloriesSum += cals;
         loggedDaysCount++;
       }
     }

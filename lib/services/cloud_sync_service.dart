@@ -40,6 +40,8 @@ class CloudSyncService {
   static const String userProfileUpdatedAtKey = 'user_profile_updated_at';
   static const String deletedMealEntryIdsKey = 'deleted_meal_entry_ids';
   static const String deletedWeightEntryIdsKey = 'deleted_weight_entry_ids';
+  static const String deletedBodyMeasurementIdsKey =
+      'deleted_body_measurement_ids';
   static const String userProfileHiveKey = 'current_user_profile';
 
   CloudSyncService({
@@ -397,11 +399,22 @@ class CloudSyncService {
     var up = 0;
     var down = 0;
 
+    // Delete locally removed measurements on Supabase before downloading remote rows
+    final pendingKeys = _getPendingDeletedIds(deletedBodyMeasurementIdsKey);
+    if (pendingKeys.isNotEmpty) {
+      final idsToDelete = {
+        for (final dk in pendingKeys) ...[dk, '${userId}_$dk'],
+      }.toList();
+      await table.delete().eq('user_id', userId).inFilter('id', idsToDelete);
+      await _hiveService.settingsBox.delete(deletedBodyMeasurementIdsKey);
+    }
+
     // Upload local measurements
     final localEntries = _hiveService.bodyMeasurementsEntriesBox.values.toList();
     if (localEntries.isNotEmpty) {
       final payload = localEntries.map((e) {
-        final id = e.date.toIso8601String().split('T').first;
+        final dateKey = e.date.toIso8601String().split('T').first;
+        final id = '${userId}_$dateKey';
         return {
           'id': id,
           'user_id': userId,
