@@ -12,6 +12,7 @@ import '../models/chibi_models.dart';
 class ChibiAvatarSprite extends StatefulWidget {
   final ChibiCompanion chibi;
   final Map<String, String> equippedBySlot;
+  final ChibiMood mood;
   final double size;
   final bool animate;
   final bool enableAutonomousEmotes;
@@ -23,6 +24,7 @@ class ChibiAvatarSprite extends StatefulWidget {
     super.key,
     required this.chibi,
     this.equippedBySlot = const {},
+    this.mood = ChibiMood.normal,
     this.size = 92,
     this.animate = true,
     this.enableAutonomousEmotes = false,
@@ -47,8 +49,10 @@ class _ChibiAvatarSpriteState extends State<ChibiAvatarSprite>
   late final AnimationController _particleController;
 
   Timer? _autonomousTimer;
+  Timer? _moodResetTimer;
   final math.Random _rng = math.Random();
   _MicroEmoteKind _emoteKind = _MicroEmoteKind.none;
+  ChibiMood? _temporaryMood;
   double _tiltDirection = 1.0;
   String _burstEmoji = '✨';
   String? _lastHandledCelebrationId;
@@ -141,17 +145,21 @@ class _ChibiAvatarSpriteState extends State<ChibiAvatarSprite>
       _tiltDirection = _rng.nextBool() ? 1.0 : -1.0;
       if (roll == 0) {
         _emoteKind = _MicroEmoteKind.hopWiggle;
+        _temporaryMood = ChibiMood.wave;
         _emoteController.forward(from: 0);
       } else if (roll == 1) {
         _emoteKind = _MicroEmoteKind.curiousTilt;
+        _temporaryMood = ChibiMood.shy;
         _emoteController.forward(from: 0);
       } else {
         _emoteKind = _MicroEmoteKind.sparkleBurst;
+        _temporaryMood = ChibiMood.wink;
         _burstEmoji = const ['✨', '💚', '💛', '⭐'][_rng.nextInt(4)];
         _emoteController.forward(from: 0);
         _particleController.forward(from: 0);
       }
     });
+    _scheduleMoodReset(const Duration(milliseconds: 2200));
 
     if (widget.onAutonomousQuip != null &&
         widget.chibi.idleQuips.isNotEmpty &&
@@ -166,15 +174,28 @@ class _ChibiAvatarSpriteState extends State<ChibiAvatarSprite>
     if (!_shouldAnimateContinuously) return;
     setState(() {
       _emoteKind = _MicroEmoteKind.hopWiggle;
+      _temporaryMood = ChibiMood.happy;
       _burstEmoji = event.isSnack ? '💖' : event.emoji;
       _emoteController.forward(from: 0);
       _particleController.forward(from: 0);
+    });
+    _scheduleMoodReset(const Duration(milliseconds: 2600));
+  }
+
+  void _scheduleMoodReset(Duration duration) {
+    _moodResetTimer?.cancel();
+    _moodResetTimer = Timer(duration, () {
+      if (!mounted) return;
+      setState(() {
+        _temporaryMood = null;
+      });
     });
   }
 
   @override
   void dispose() {
     _autonomousTimer?.cancel();
+    _moodResetTimer?.cancel();
     _idleController.dispose();
     _emoteController.dispose();
     _particleController.dispose();
@@ -293,10 +314,12 @@ class _ChibiAvatarSpriteState extends State<ChibiAvatarSprite>
                         alignment: Alignment.center,
                         children: [
                           Image.asset(
-                            widget.chibi.assetPath,
+                            widget.chibi
+                                .assetForMood(_temporaryMood ?? widget.mood),
                             width: size * 0.90,
                             height: size * 0.90,
                             fit: BoxFit.contain,
+                            gaplessPlayback: true,
                             filterQuality: FilterQuality.medium,
                             errorBuilder: (_, __, ___) => CircleAvatar(
                               radius: size * 0.36,

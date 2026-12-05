@@ -150,6 +150,13 @@ class _ChibiChatSheetState extends ConsumerState<ChibiChatSheet> {
                     ChibiAvatarSprite(
                       chibi: activeChibi,
                       equippedBySlot: state.equippedBySlot,
+                      mood: isLoading
+                          ? ChibiMood.shy
+                          : (_errorMessage != null
+                              ? ChibiMood.shocked
+                              : (state.lastCelebration != null
+                                  ? ChibiMood.happy
+                                  : ChibiMood.wink)),
                       size: 56,
                       celebration: state.lastCelebration,
                     ),

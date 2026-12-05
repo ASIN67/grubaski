@@ -132,9 +132,13 @@ CoinRewardEvaluation evaluateHealthyMinimumRewards({
 /// StateNotifier managing Chibi coins, companions, accessories, overlay settings, and AI chat history.
 class ChibiNotifier extends StateNotifier<ChibiWalletState> {
   static const String storageKey = 'chibi_companion_state_v1';
+  static const String secretMarinCode = 'stulejarz';
   static const Uuid _uuid = Uuid();
 
-  ChibiNotifier() : super(_loadInitialState());
+  final bool persistToStorage;
+
+  ChibiNotifier({this.persistToStorage = true})
+      : super(persistToStorage ? _loadInitialState() : const ChibiWalletState());
 
   static ChibiWalletState _loadInitialState() {
     if (!Hive.isBoxOpen(HiveService.settingsBoxName)) {
@@ -159,7 +163,7 @@ class ChibiNotifier extends StateNotifier<ChibiWalletState> {
 
   Future<void> _persist(ChibiWalletState nextState) async {
     state = nextState;
-    if (!Hive.isBoxOpen(HiveService.settingsBoxName)) {
+    if (!persistToStorage || !Hive.isBoxOpen(HiveService.settingsBoxName)) {
       return;
     }
     try {
@@ -320,6 +324,51 @@ class ChibiNotifier extends StateNotifier<ChibiWalletState> {
       ),
     );
     return true;
+  }
+
+  /// Redeems a secret unlock code (case-insensitive) and activates the hidden Chibi.
+  Future<({bool valid, bool alreadyUnlocked, ChibiCompanion? companion})>
+      redeemSecretCode(String rawCode) async {
+    final normalized = rawCode.trim().toLowerCase();
+    if (normalized != secretMarinCode) {
+      return (valid: false, alreadyUnlocked: false, companion: null);
+    }
+
+    const secretId = 'chibi_marin';
+    final marin = findChibiById(secretId);
+    final alreadyUnlocked = state.unlockedChibiIds.contains(secretId);
+    final unlocked = Set<String>.from(state.unlockedChibiIds)..add(secretId);
+
+    final updatedHistory = alreadyUnlocked
+        ? state.history
+        : [
+            CoinTransaction(
+              id: _uuid.v4(),
+              amount: 0,
+              reason: 'Odblokowano sekretnym kodem: ${marin.name} 💖',
+              dateKey: DateFormatter.toDateKey(DateTime.now()),
+              timestamp: DateTime.now(),
+            ),
+            ...state.history,
+          ].take(ChibiWalletState.maxHistoryEntries).toList();
+
+    await _persist(
+      state.copyWith(
+        unlockedChibiIds: unlocked,
+        activeChibiId: secretId,
+        history: updatedHistory,
+        lastCelebration: ChibiCelebrationEvent(
+          id: _uuid.v4(),
+          message: alreadyUnlocked
+              ? 'Marin: Już tu jestem, mój grzeczny chłopczyku 😉'
+              : 'Odblokowano sekret: Marin Kitagawa 💖',
+          coinsDelta: 0,
+          emoji: '💖',
+        ),
+      ),
+    );
+
+    return (valid: true, alreadyUnlocked: alreadyUnlocked, companion: marin);
   }
 
   /// Switches the active Chibi to an already unlocked companion.

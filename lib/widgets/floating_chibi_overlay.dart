@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/chibi_catalog.dart';
 import '../models/chibi_models.dart';
+import '../models/models.dart';
 import '../providers/chibi_provider.dart';
 import '../providers/diary_provider.dart';
 import '../providers/gamification_provider.dart';
@@ -265,6 +266,34 @@ class _FloatingChibiOverlayState extends ConsumerState<FloatingChibiOverlay>
     }
 
     final activeChibi = findChibiById(chibiState.activeChibiId);
+    final profile = ref.watch(userProfileProvider);
+    final diary = ref.watch(diaryProvider);
+    final water = ref.watch(waterProvider);
+
+    ChibiMood contextualMood = ChibiMood.normal;
+    if (_isDragging) {
+      contextualMood = ChibiMood.walk;
+    } else if (_speechBubbleText != null && celebration != null) {
+      contextualMood = ChibiMood.happy;
+    } else if (profile != null) {
+      final target = profile.dailyCaloriesGoal;
+      final kcal = diary.totalCalories;
+      final waterRatio =
+          profile.waterGoalMl > 0 ? water.amountMl / profile.waterGoalMl : 1.0;
+      final overLimit = profile.goal != WeightGoal.surplus &&
+          target > 0 &&
+          kcal > target + 250;
+      if (overLimit ||
+          (DateTime.now().hour >= 20 && waterRatio < 0.30)) {
+        contextualMood = ChibiMood.shocked;
+      } else if (target > 0 &&
+          kcal >= target * 0.85 &&
+          diary.totalProtein >= profile.proteinGoalGrams * 0.90) {
+        contextualMood = ChibiMood.happy;
+      } else if (kcal <= 0) {
+        contextualMood = ChibiMood.wave;
+      }
+    }
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -458,6 +487,7 @@ class _FloatingChibiOverlayState extends ConsumerState<FloatingChibiOverlay>
                       ChibiAvatarSprite(
                         chibi: activeChibi,
                         equippedBySlot: chibiState.equippedBySlot,
+                        mood: contextualMood,
                         size: _chibiSize,
                         enableContinuousAnimations:
                             widget.enableContinuousAnimations,

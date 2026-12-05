@@ -178,6 +178,25 @@ void main() {
       expect(notifier.state.coins, equals(beforeCoins - 25));
       expect(notifier.state.lastCelebration?.isSnack, isTrue);
       expect(notifier.state.messagesForChibi('chibi_kacper'), isNotEmpty);
+
+      // Secret code 'stulejarz' unlocks Marin without coins and maps all 6 moods
+      final invalidCode = await notifier.redeemSecretCode('zly_kod');
+      expect(invalidCode.valid, isFalse);
+
+      final marinUnlock = await notifier.redeemSecretCode('  StUlEjArZ  ');
+      expect(marinUnlock.valid, isTrue);
+      expect(marinUnlock.alreadyUnlocked, isFalse);
+      expect(marinUnlock.companion?.id, equals('chibi_marin'));
+      expect(notifier.state.activeChibiId, equals('chibi_marin'));
+      expect(notifier.state.unlockedChibiIds, contains('chibi_marin'));
+
+      final marin = findChibiById('chibi_marin');
+      expect(marin.assetForMood(ChibiMood.happy), contains('marin_happy.png'));
+      expect(marin.assetForMood(ChibiMood.shocked), contains('marin_shocked.png'));
+      expect(marin.assetForMood(ChibiMood.shy), contains('marin_shy.png'));
+      expect(marin.assetForMood(ChibiMood.wink), contains('marin_wink.png'));
+      expect(marin.assetForMood(ChibiMood.wave), contains('marin_wave.png'));
+      expect(marin.assetForMood(ChibiMood.walk), contains('marin_walk.png'));
     });
   });
 
@@ -203,8 +222,13 @@ void main() {
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(500, 950));
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(home: ChibiShopScreen()),
+        ProviderScope(
+          overrides: [
+            chibiProvider.overrideWith(
+              (_) => ChibiNotifier(persistToStorage: false),
+            ),
+          ],
+          child: const MaterialApp(home: ChibiShopScreen()),
         ),
       );
       await tester.pumpAndSettle();
@@ -215,14 +239,43 @@ void main() {
       expect(find.textContaining('Dodatki (10)'), findsOneWidget);
       expect(find.text('Maja'), findsWidgets);
       expect(find.text('Kacper'), findsOneWidget);
+      expect(find.text('Marin'), findsNothing);
+
+      // Visible Code button unlocks secret Marin and switches active card
+      await tester.tap(find.byKey(const Key('secret_code_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Sekretny kod'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'stulejarz');
+      await tester.tap(find.text('Odblokuj'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Postacie (6)'), findsOneWidget);
+      expect(find.text('Marin'), findsWidgets);
+
+      // Scroll Postacie ListView down to reveal unlocked Marin card & Sekret badge
+      await tester.scrollUntilVisible(
+        find.text('Sekret'),
+        200,
+        scrollable: find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        ).first,
+      );
+      expect(find.text('Sekret'), findsOneWidget);
     });
 
     testWidgets('ChibiChatSheet renders header, quick prompts and message box',
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(500, 900));
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(
+        ProviderScope(
+          overrides: [
+            chibiProvider.overrideWith(
+              (_) => ChibiNotifier(persistToStorage: false),
+            ),
+          ],
+          child: const MaterialApp(
             home: Scaffold(body: ChibiChatSheet()),
           ),
         ),
@@ -240,8 +293,13 @@ void main() {
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(500, 900));
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(
+        ProviderScope(
+          overrides: [
+            chibiProvider.overrideWith(
+              (_) => ChibiNotifier(persistToStorage: false),
+            ),
+          ],
+          child: const MaterialApp(
             home: Scaffold(
               body: FloatingChibiOverlay(
                 enableContinuousAnimations: true,

@@ -14,6 +14,30 @@ import 'chibi_chat_sheet.dart';
 class ChibiShopScreen extends ConsumerWidget {
   const ChibiShopScreen({super.key});
 
+  void _showSecretCodeDialog(BuildContext context, WidgetRef ref) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => _SecretCodeDialog(
+        onRedeem: (code) =>
+            ref.read(chibiProvider.notifier).redeemSecretCode(code),
+        onSuccess: (companion, alreadyUnlocked) {
+          if (!context.mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.primaryGreenDark,
+              content: Text(
+                alreadyUnlocked
+                    ? 'Ustawiono ${companion.name} jako aktywnego pomocnika!'
+                    : '💖 Odblokowano sekretną postać: ${companion.name}!',
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _showRulesAndHistoryModal(BuildContext context, ChibiWalletState state) {
     final theme = Theme.of(context);
     final fmt = DateFormat('dd.MM HH:mm');
@@ -187,7 +211,9 @@ class ChibiShopScreen extends ConsumerWidget {
     final activeChibi = findChibiById(state.activeChibiId);
 
     final characters = chibiCatalog
-        .where((c) => c.category == ChibiCategory.character)
+        .where((c) =>
+            c.category == ChibiCategory.character &&
+            (!c.isSecret || state.unlockedChibiIds.contains(c.id)))
         .toList();
     final pets =
         chibiCatalog.where((c) => c.category == ChibiCategory.pet).toList();
@@ -202,6 +228,12 @@ class ChibiShopScreen extends ConsumerWidget {
         appBar: AppBar(
           title: const Text('Sklep Pomocników Chibi'),
           actions: [
+            TextButton.icon(
+              key: const Key('secret_code_button'),
+              onPressed: () => _showSecretCodeDialog(context, ref),
+              icon: const Icon(Icons.vpn_key_rounded, size: 18),
+              label: const Text('Kod'),
+            ),
             Container(
               margin: const EdgeInsets.only(right: 12),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -416,15 +448,35 @@ class _CompanionListView extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Expanded(
-                          child: Text(
-                            c.name,
-                            style: theme.textTheme.titleMedium
-                                ?.copyWith(fontWeight: FontWeight.bold),
-                          ),
+                        Text(
+                          c.name,
+                          style: theme.textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.bold),
                         ),
+                        if (c.isSecret)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE11D48).withOpacity(0.15),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              'Sekret',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFFE11D48),
+                              ),
+                            ),
+                          ),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,
@@ -612,6 +664,100 @@ class _AccessoriesListView extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+class _SecretCodeDialog extends StatefulWidget {
+  final Future<({bool valid, bool alreadyUnlocked, ChibiCompanion? companion})>
+      Function(String code) onRedeem;
+  final void Function(ChibiCompanion companion, bool alreadyUnlocked) onSuccess;
+
+  const _SecretCodeDialog({
+    required this.onRedeem,
+    required this.onSuccess,
+  });
+
+  @override
+  State<_SecretCodeDialog> createState() => _SecretCodeDialogState();
+}
+
+class _SecretCodeDialogState extends State<_SecretCodeDialog> {
+  final TextEditingController _controller = TextEditingController();
+  String? _errorText;
+  bool _isSubmitting = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSubmitting) return;
+    setState(() => _isSubmitting = true);
+    final res = await widget.onRedeem(_controller.text);
+    if (!mounted) return;
+    if (!res.valid) {
+      setState(() {
+        _isSubmitting = false;
+        _errorText = 'Nieprawidłowy kod — spróbuj ponownie.';
+      });
+      return;
+    }
+    Navigator.of(context).pop();
+    if (res.companion != null) {
+      widget.onSuccess(res.companion!, res.alreadyUnlocked);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Row(
+        children: [
+          Icon(Icons.vpn_key_rounded, color: Color(0xFFE11D48)),
+          SizedBox(width: 8),
+          Text('Sekretny kod'),
+        ],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Wpisz specjalny kod, aby odblokować ukrytego pomocnika Chibi:',
+            style: TextStyle(fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            textInputAction: TextInputAction.done,
+            decoration: InputDecoration(
+              labelText: 'Kod dostępu',
+              hintText: 'Wpisz kod...',
+              errorText: _errorText,
+              border: const OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
+          child: const Text('Anuluj'),
+        ),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFFE11D48),
+          ),
+          onPressed: _isSubmitting ? null : _submit,
+          icon: const Icon(Icons.lock_open_rounded, size: 17),
+          label: const Text('Odblokuj'),
+        ),
+      ],
     );
   }
 }

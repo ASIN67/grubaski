@@ -1,5 +1,16 @@
 import 'dart:ui';
 
+/// Contextual animation/mood states for Chibi sprites with multi-pose assets.
+enum ChibiMood {
+  normal,
+  wave,
+  happy,
+  shy,
+  shocked,
+  wink,
+  walk,
+}
+
 /// Distinguishes human Chibi coaches from animal Chibi pets.
 enum ChibiCategory {
   character,
@@ -51,6 +62,8 @@ class ChibiCompanion {
   final String offTopicRefusalSample;
   final List<String> idleQuips;
   final List<String> snackReactions;
+  final Map<ChibiMood, String> moodAssets;
+  final bool isSecret;
 
   const ChibiCompanion({
     required this.id,
@@ -66,7 +79,12 @@ class ChibiCompanion {
     required this.offTopicRefusalSample,
     required this.idleQuips,
     required this.snackReactions,
+    this.moodAssets = const {},
+    this.isSecret = false,
   });
+
+  /// Returns pose-specific PNG asset if defined for [mood], else [assetPath].
+  String assetForMood(ChibiMood mood) => moodAssets[mood] ?? assetPath;
 
   Color get accentColor => Color(accentColorValue);
   bool get isStarterFree => priceCoins <= 0;
